@@ -19,15 +19,33 @@
 }
 
 .app-footer {
-  display: flex;
-  justify-content: center;
-  gap: 0.45rem;
+  display: grid;
+  justify-items: center;
+  gap: 0.6rem;
   max-width: 1240px;
   margin: 0 auto;
   padding: 1rem 2rem;
   border-top: 1px solid var(--line);
   color: var(--muted);
   font-size: 0.75rem;
+}
+
+.feedback-links,
+.build-info {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.8rem;
+}
+
+.feedback-links a {
+  color: var(--accent);
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.feedback-links a:hover {
+  text-decoration: underline;
 }
 
 .brand {
@@ -350,10 +368,6 @@
   font-size: 0.8rem;
 }
 
-.manual-progress input {
-  width: 5rem;
-}
-
 .conflict {
   margin-top: 0.75rem;
   padding: 0.55rem 0.7rem;
@@ -443,6 +457,11 @@
   background: #fff;
   font: inherit;
   font-size: 0.88rem;
+}
+
+.manual-progress input {
+  flex: 0 0 5rem;
+  width: 5rem;
 }
 
 .prerequisite-field {

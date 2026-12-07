@@ -12,6 +12,12 @@ Goal Quest is a personal, local-first goals tracker. Organize goals as Main, Maj
 
 Quest data is not sent to a server or synced between browsers. Clearing this site's browser data can remove saved quests. JSON backup and restore are not implemented yet.
 
+## Feedback
+
+Use [Report a bug](https://github.com/wang429/goal-quest/issues/new?template=bug_report.yml)
+or [Request a feature](https://github.com/wang429/goal-quest/issues/new?template=feature_request.yml).
+GitHub issues are public, so don't include private goal or quest details.
+
 ## Development
 
 ```sh

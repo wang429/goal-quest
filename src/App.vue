@@ -432,10 +432,28 @@ function displayStatus(status: Quest['status']): string {
       </div>
     </main>
 
-    <footer class="app-footer" aria-label="Application version">
-      <span>v{{ appVersion }}</span>
-      <span aria-hidden="true">·</span>
-      <span>{{ buildLabel }}</span>
+    <footer class="app-footer" aria-label="Application feedback and version">
+      <nav class="feedback-links" aria-label="Feedback">
+        <a
+          href="https://github.com/wang429/goal-quest/issues/new?template=bug_report.yml"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Report a bug
+        </a>
+        <a
+          href="https://github.com/wang429/goal-quest/issues/new?template=feature_request.yml"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Request a feature
+        </a>
+      </nav>
+      <div class="build-info">
+        <span>v{{ appVersion }}</span>
+        <span aria-hidden="true">·</span>
+        <span>{{ buildLabel }}</span>
+      </div>
     </footer>
   </div>
 </template>
