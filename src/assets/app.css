@@ -18,6 +18,18 @@
   border-bottom: 1px solid var(--line);
 }
 
+.app-footer {
+  display: flex;
+  justify-content: center;
+  gap: 0.45rem;
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 1rem 2rem;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
 .brand {
   display: inline-flex;
   align-items: center;

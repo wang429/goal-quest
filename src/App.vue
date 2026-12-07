@@ -14,6 +14,12 @@ import { useQuests } from './composables/useQuests'
 const { quests, error, isReady, createQuest, setQuestStatus, toggleChecklistItem, setManualProgress } =
   useQuests()
 
+const appVersion = __APP_VERSION__
+const buildLabel =
+  __BUILD_NUMBER__ === 'local'
+    ? 'Local build'
+    : `Build #${__BUILD_NUMBER__} · ${__BUILD_COMMIT__}`
+
 const form = reactive({
   title: '',
   type: 'side' as QuestType,
@@ -425,5 +431,11 @@ function displayStatus(status: Quest['status']): string {
         </aside>
       </div>
     </main>
+
+    <footer class="app-footer" aria-label="Application version">
+      <span>v{{ appVersion }}</span>
+      <span aria-hidden="true">·</span>
+      <span>{{ buildLabel }}</span>
+    </footer>
   </div>
 </template>

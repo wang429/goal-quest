@@ -38,6 +38,8 @@ Goal Quest uses Semantic Versioning for application releases. The first MVP is
 The version in `package.json` and `package-lock.json` must match the release
 tag. This project is a private npm package; versions identify the app releases
 and are not published to npm.
+The app footer shows the release version and, on GitHub Pages, the Actions run
+number and short commit hash. Local builds show `Local build`.
 
 ### Make a release
 
