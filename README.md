@@ -26,6 +26,51 @@ npm run test:unit -- --run
 npm run build
 ```
 
+## Versioning and releases
+
+Goal Quest uses Semantic Versioning for application releases. The first MVP is
+`0.1.0` (tagged `v0.1.0`). While the app is pre-1.0:
+
+- Increment the patch number for bug fixes, such as `0.1.0` → `0.1.1`.
+- Increment the minor number for a feature release, such as `0.1.1` → `0.2.0`.
+- Use `1.0.0` when the app is ready to be treated as a stable release.
+
+The version in `package.json` and `package-lock.json` must match the release
+tag. This project is a private npm package; versions identify the app releases
+and are not published to npm.
+
+### Make a release
+
+1. Choose the next version using the rules above.
+2. Update both package files. For example, to prepare the next patch:
+
+   ```sh
+   npm version 0.1.1 --no-git-tag-version
+   ```
+
+3. Verify the changes:
+
+   ```sh
+   npm run test:unit -- --run
+   npm run build
+   ```
+
+4. Commit the updated `package.json` and `package-lock.json`, then push the
+   commit to `main`. For example:
+
+   ```sh
+   git add package.json package-lock.json
+   git commit -m "Release v0.1.1"
+   git push origin main
+   ```
+
+5. Wait for the **Deploy to GitHub Pages** workflow to succeed. Every push to
+   `main` runs tests, builds the app, and deploys it; pushing a tag alone does
+   not deploy.
+6. In GitHub, open **Releases → Draft a new release**. Choose the matching tag
+   (for example, `v0.1.1`), or create it there if it does not exist. Set the
+   target to `main`, add a release title and notes, then publish the release.
+
 ## Deployment
 
 The `main` branch deploys to GitHub Pages through `.github/workflows/deploy.yml`.
