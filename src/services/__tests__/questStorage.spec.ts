@@ -1,0 +1,82 @@
+import { describe, expect, it } from 'vitest'
+import { makeQuest } from '../../domain/__tests__/questFixtures'
+import { QuestStorageError, loadQuests, saveQuests } from '../questStorage'
+
+class MemoryStorage {
+  private readonly values = new Map<string, string>()
+
+  getItem(key: string): string | null {
+    return this.values.get(key) ?? null
+  }
+
+  setItem(key: string, value: string): void {
+    this.values.set(key, value)
+  }
+}
+
+describe('questStorage', () => {
+  it('returns an empty collection when no saved data exists', () => {
+    expect(loadQuests(new MemoryStorage())).toEqual([])
+  })
+
+  it('round-trips quests in a versioned document', () => {
+    const storage = new MemoryStorage()
+    const quests = [makeQuest({ id: 'quest-1' })]
+
+    saveQuests(storage, quests)
+
+    expect(loadQuests(storage)).toEqual(quests)
+  })
+
+  it('reports corrupt JSON without replacing it with empty data', () => {
+    const storage = new MemoryStorage()
+    storage.setItem('goal-quest:data', '{')
+
+    expect(() => loadQuests(storage)).toThrowError(
+      expect.objectContaining({ code: 'invalid-json' }),
+    )
+  })
+
+  it('rejects unsupported storage versions', () => {
+    const storage = new MemoryStorage()
+    storage.setItem('goal-quest:data', JSON.stringify({ version: 2, quests: [] }))
+
+    expect(() => loadQuests(storage)).toThrowError(
+      expect.objectContaining({ code: 'unsupported-version' }),
+    )
+  })
+
+  it('rejects structurally valid but inconsistent quest graphs', () => {
+    const storage = new MemoryStorage()
+    const quest = makeQuest({ id: 'child', parentId: 'missing-parent' })
+    storage.setItem('goal-quest:data', JSON.stringify({ version: 1, quests: [quest] }))
+
+    expect(() => loadQuests(storage)).toThrowError(
+      expect.objectContaining({ code: 'invalid-data' }),
+    )
+  })
+
+  it('surfaces storage read and write failures', () => {
+    const failingStorage = {
+      getItem() {
+        throw new Error('read failure')
+      },
+      setItem() {
+        throw new Error('write failure')
+      },
+    }
+
+    expect(() => loadQuests(failingStorage)).toThrowError(
+      expect.objectContaining({ code: 'read-failed' }),
+    )
+    expect(() => saveQuests(failingStorage, [makeQuest()])).toThrowError(
+      expect.objectContaining({ code: 'write-failed' }),
+    )
+  })
+
+  it('rejects invalid data before saving', () => {
+    expect(() => saveQuests(new MemoryStorage(), [makeQuest({ manualProgress: 120 })])).toThrowError(
+      QuestStorageError,
+    )
+  })
+})
