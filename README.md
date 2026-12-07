@@ -32,6 +32,8 @@ The `main` branch deploys to GitHub Pages through `.github/workflows/deploy.yml`
 In the repository settings, set **Pages → Build and deployment → Source** to
 **GitHub Actions**. Each push to `main` runs the unit tests, builds the app, and
 deploys it to <https://wang429.github.io/goal-quest/>.
+If Pages is enabled after a failed run, use **Actions → Deploy to GitHub Pages
+→ Run workflow** to retry immediately.
 
 Vite uses `/goal-quest/` as the production base path for this repository and `/`
 for local development.
