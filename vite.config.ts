@@ -10,11 +10,11 @@ const { version: appVersion } = JSON.parse(
   readFileSync(new URL('./package.json', import.meta.url), 'utf8'),
 ) as { version: string }
 const buildNumber = process.env.GITHUB_RUN_NUMBER ?? 'local'
-const commitSha = process.env.GITHUB_SHA?.slice(0, 7) ?? 'local'
+const commitSha = process.env.APP_BUILD_COMMIT ?? process.env.GITHUB_SHA?.slice(0, 7) ?? 'local'
 
 // https://vite.dev/config/
 export default defineConfig({
-  base: process.env.GITHUB_ACTIONS === 'true' ? '/goal-quest/' : '/',
+  base: process.env.APP_BASE_PATH ?? (process.env.GITHUB_ACTIONS === 'true' ? '/goal-quest/' : '/'),
   define: {
     __APP_VERSION__: JSON.stringify(appVersion),
     __BUILD_NUMBER__: JSON.stringify(buildNumber),

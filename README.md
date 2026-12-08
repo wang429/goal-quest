@@ -77,20 +77,28 @@ number and short commit hash. Local builds show `Local build`.
    ```
 
 5. Wait for the **Deploy to GitHub Pages** workflow to succeed. Every push to
-   `main` runs tests, builds the app, and deploys it; pushing a tag alone does
-   not deploy.
+   `main` runs tests, builds the app, and updates the latest site. Publishing
+   the GitHub Release then updates the stable site and root URL.
 6. In GitHub, open **Releases → Draft a new release**. Choose the matching tag
    (for example, `v0.1.1`), or create it there if it does not exist. Set the
    target to `main`, add a release title and notes, then publish the release.
 
 ## Deployment
 
-The `main` branch deploys to GitHub Pages through `.github/workflows/deploy.yml`.
+The GitHub Pages workflow builds three channels:
+
+- <https://wang429.github.io/goal-quest/latest/> follows the latest `main` build.
+- <https://wang429.github.io/goal-quest/stable/> follows the latest published,
+  non-prerelease GitHub Release.
+- The root URL mirrors stable once a stable release exists. Before the first
+  stable release, it follows `main`; `/stable/` shows a notice linking to latest.
+
+Pushes to `main` update latest. Publishing a non-prerelease GitHub Release
+updates stable and the root URL. Prereleases do not change stable.
 In the repository settings, set **Pages → Build and deployment → Source** to
-**GitHub Actions**. Each push to `main` runs the unit tests, builds the app, and
-deploys it to <https://wang429.github.io/goal-quest/>.
+**GitHub Actions**.
 If Pages is enabled after a failed run, use **Actions → Deploy to GitHub Pages
 → Run workflow** to retry immediately.
 
-Vite uses `/goal-quest/` as the production base path for this repository and `/`
-for local development.
+The workflow builds each channel with its own Vite base path. Local development
+uses `/`.

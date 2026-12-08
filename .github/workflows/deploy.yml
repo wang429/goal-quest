@@ -4,6 +4,9 @@ on:
   push:
     branches:
       - main
+  release:
+    types:
+      - published
   workflow_dispatch:
 
 permissions:
@@ -17,28 +20,157 @@ concurrency:
 
 jobs:
   deploy:
+    if: github.event_name != 'release' || github.event.release.prerelease == false
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
+      - name: Checkout latest source
         uses: actions/checkout@v4
+        with:
+          ref: main
+          path: latest-source
+
+      - name: Find latest stable release
+        id: stable-release
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            try {
+              const { data: release } = await github.rest.repos.getLatestRelease({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+              })
+              core.setOutput('found', 'true')
+              core.setOutput('tag', release.tag_name)
+              core.info(`Using stable release ${release.tag_name}`)
+            } catch (error) {
+              if (error.status !== 404) throw error
+              core.setOutput('found', 'false')
+              core.notice('No published stable release found; root will follow latest.')
+            }
+
+      - name: Checkout stable source
+        if: steps.stable-release.outputs.found == 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.stable-release.outputs.tag }}
+          path: stable-source
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
+          cache-dependency-path: latest-source/package-lock.json
 
-      - name: Install dependencies
+      - name: Install latest dependencies
+        working-directory: latest-source
         run: npm ci
 
-      - name: Run unit tests
+      - name: Run latest unit tests
+        working-directory: latest-source
         run: npm run test:unit -- --run
 
-      - name: Build
+      - name: Resolve latest commit
+        id: latest-commit
+        working-directory: latest-source
+        run: echo "sha=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Build latest
+        working-directory: latest-source
+        env:
+          APP_BASE_PATH: /goal-quest/latest/
+          APP_BUILD_COMMIT: ${{ steps.latest-commit.outputs.sha }}
         run: npm run build
+
+      - name: Stage latest
+        run: |
+          mkdir -p site/latest
+          cp -R latest-source/dist/. site/latest/
+
+      - name: Build latest at the root before the first stable release
+        if: steps.stable-release.outputs.found != 'true'
+        working-directory: latest-source
+        env:
+          APP_BASE_PATH: /goal-quest/
+          APP_BUILD_COMMIT: ${{ steps.latest-commit.outputs.sha }}
+        run: npm run build-only
+
+      - name: Stage latest at the root before the first stable release
+        if: steps.stable-release.outputs.found != 'true'
+        run: |
+          cp -R latest-source/dist/. site/
+
+      - name: Stage stable placeholder
+        if: steps.stable-release.outputs.found != 'true'
+        run: |
+          mkdir -p site/stable
+          cat > site/stable/index.html <<'HTML'
+          <!doctype html>
+          <html lang="en">
+            <head>
+              <meta charset="UTF-8">
+              <meta name="viewport" content="width=device-width, initial-scale=1.0">
+              <title>Goal Quest — Stable</title>
+            </head>
+            <body>
+              <main>
+                <h1>No stable release published yet</h1>
+                <p>The stable version will appear here when a GitHub Release is published.</p>
+                <p><a href="/goal-quest/latest/">Open the latest version</a></p>
+              </main>
+            </body>
+          </html>
+          HTML
+
+      - name: Checkout current build configuration into stable source
+        if: steps.stable-release.outputs.found == 'true'
+        run: cp latest-source/vite.config.ts stable-source/vite.config.ts
+
+      - name: Install stable dependencies
+        if: steps.stable-release.outputs.found == 'true'
+        working-directory: stable-source
+        run: npm ci
+
+      - name: Run stable unit tests
+        if: steps.stable-release.outputs.found == 'true'
+        working-directory: stable-source
+        run: npm run test:unit -- --run
+
+      - name: Resolve stable commit
+        if: steps.stable-release.outputs.found == 'true'
+        id: stable-commit
+        working-directory: stable-source
+        run: echo "sha=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Build stable
+        if: steps.stable-release.outputs.found == 'true'
+        working-directory: stable-source
+        env:
+          APP_BASE_PATH: /goal-quest/stable/
+          APP_BUILD_COMMIT: ${{ steps.stable-commit.outputs.sha }}
+        run: npm run build
+
+      - name: Stage stable
+        if: steps.stable-release.outputs.found == 'true'
+        run: |
+          mkdir -p site/stable
+          cp -R stable-source/dist/. site/stable/
+
+      - name: Build stable at the root
+        if: steps.stable-release.outputs.found == 'true'
+        working-directory: stable-source
+        env:
+          APP_BASE_PATH: /goal-quest/
+          APP_BUILD_COMMIT: ${{ steps.stable-commit.outputs.sha }}
+        run: npm run build-only
+
+      - name: Stage stable at the root
+        if: steps.stable-release.outputs.found == 'true'
+        run: cp -R stable-source/dist/. site/
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
@@ -46,7 +178,7 @@ jobs:
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: dist
+          path: site
 
       - name: Deploy to GitHub Pages
         id: deployment
