@@ -7,6 +7,7 @@ body:
     attributes:
       value: |
         Please don't include personal goal or quest details, screenshots of private data, or exported quest data. Issues are public.
+        For visual issues, include a screenshot; for interaction or timing issues, a short GIF or video is often more helpful. You can paste a link here or attach media to the issue after submitting. Redact private quest information.
   - type: textarea
     id: problem
     attributes:
@@ -35,3 +36,8 @@ body:
     attributes:
       label: Browser and device
       description: Include your browser and device type if relevant.
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Screenshot, GIF, or video (optional)
+      description: Paste a link to visual evidence, or attach it after submitting the issue. Please redact private quest information.
