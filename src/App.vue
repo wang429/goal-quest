@@ -19,6 +19,12 @@ const buildLabel =
   __BUILD_NUMBER__ === 'local'
     ? 'Local build'
     : `Build #${__BUILD_NUMBER__} · ${__BUILD_COMMIT__}`
+const bugReportUrl = computed(() => {
+  const url = new URL('https://github.com/wang429/goal-quest/issues/new')
+  url.searchParams.set('template', 'bug_report.yml')
+  url.searchParams.set('title', `[Bug]: v${appVersion} · ${buildLabel} — `)
+  return url.toString()
+})
 
 const form = reactive({
   title: '',
@@ -435,7 +441,7 @@ function displayStatus(status: Quest['status']): string {
     <footer class="app-footer" aria-label="Application feedback and version">
       <nav class="feedback-links" aria-label="Feedback">
         <a
-          href="https://github.com/wang429/goal-quest/issues/new?template=bug_report.yml"
+          :href="bugReportUrl"
           target="_blank"
           rel="noopener noreferrer"
         >

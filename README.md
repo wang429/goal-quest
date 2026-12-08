@@ -14,8 +14,10 @@ Quest data is not sent to a server or synced between browsers. Clearing this sit
 
 ## Feedback
 
-Use [Report a bug](https://github.com/wang429/goal-quest/issues/new?template=bug_report.yml)
-or [Request a feature](https://github.com/wang429/goal-quest/issues/new?template=feature_request.yml).
+Use the app's **Report a bug** link to open the bug form with the current app
+version and build prefilled in its title, or [open a bug report](https://github.com/wang429/goal-quest/issues/new?template=bug_report.yml)
+directly. Use [Request a feature](https://github.com/wang429/goal-quest/issues/new?template=feature_request.yml)
+for suggestions.
 GitHub issues are public, so don't include private goal or quest details.
 
 ## Development
