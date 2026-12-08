@@ -27,6 +27,7 @@ const buildLabel =
   __BUILD_NUMBER__ === 'local'
     ? 'Local build'
     : `Build #${__BUILD_NUMBER__} · ${__BUILD_COMMIT__}`
+const buildChannel = __BUILD_CHANNEL__
 const bugReportUrl = computed(() => {
   const url = new URL('https://github.com/wang429/goal-quest/issues/new')
   url.searchParams.set('template', 'bug_report.yml')
@@ -691,7 +692,7 @@ function displayStatus(status: Quest['status']): string {
         </a>
       </nav>
       <div class="build-info">
-        v{{ appVersion }} · {{ buildLabel }}
+        v{{ appVersion }} · {{ buildChannel }}
       </div>
     </footer>
   </div>

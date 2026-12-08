@@ -48,8 +48,8 @@ Goal Quest uses Semantic Versioning for application releases. The first MVP is
 The version in `package.json` and `package-lock.json` must match the release
 tag. This project is a private npm package; versions identify the app releases
 and are not published to npm.
-The app footer shows the release version and, on GitHub Pages, the Actions run
-number and short commit hash. Local builds show `Local build`.
+The app footer shows the release version and deployment channel (`latest` or `stable`).
+Bug report links include the Actions run number and short commit hash when available.
 
 ### Make a release
 
@@ -100,5 +100,5 @@ In the repository settings, set **Pages → Build and deployment → Source** to
 If Pages is enabled after a failed run, use **Actions → Deploy to GitHub Pages
 → Run workflow** to retry immediately.
 
-The workflow builds each channel with its own Vite base path. Local development
-uses `/`.
+The workflow builds each channel with its own Vite base path and sets the
+matching footer label. Local development defaults to the `latest` label and uses `/`.

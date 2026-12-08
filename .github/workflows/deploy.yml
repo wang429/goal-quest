@@ -106,6 +106,7 @@ jobs:
         env:
           APP_BASE_PATH: /goal-quest/latest/
           APP_BUILD_COMMIT: ${{ steps.latest-commit.outputs.sha }}
+          APP_BUILD_CHANNEL: latest
         run: npm run build
 
       - name: Stage latest
@@ -119,6 +120,7 @@ jobs:
         env:
           APP_BASE_PATH: /goal-quest/
           APP_BUILD_COMMIT: ${{ steps.latest-commit.outputs.sha }}
+          APP_BUILD_CHANNEL: latest
         run: npm run build-only
 
       - name: Stage latest at the root before the first stable release
@@ -174,6 +176,7 @@ jobs:
         env:
           APP_BASE_PATH: /goal-quest/stable/
           APP_BUILD_COMMIT: ${{ steps.stable-commit.outputs.sha }}
+          APP_BUILD_CHANNEL: stable
         run: npm run build
 
       - name: Stage stable
@@ -188,6 +191,7 @@ jobs:
         env:
           APP_BASE_PATH: /goal-quest/
           APP_BUILD_COMMIT: ${{ steps.stable-commit.outputs.sha }}
+          APP_BUILD_CHANNEL: stable
         run: npm run build-only
 
       - name: Stage stable at the root

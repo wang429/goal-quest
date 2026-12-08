@@ -37,6 +37,12 @@ describe('App feedback links', () => {
     )
   })
 
+  it('shows the app version and build channel in the footer', () => {
+    const wrapper = mount(App)
+
+    expect(wrapper.get('.build-info').text()).toBe(`v${__APP_VERSION__} · ${__BUILD_CHANNEL__}`)
+  })
+
   it('opens an existing quest for editing and saves changes', async () => {
     saveQuests(window.localStorage, [
       makeQuest({ id: 'quest-1', title: 'Old title', status: 'active' }),
