@@ -258,6 +258,18 @@
   gap: 1rem;
 }
 
+.quest-card-title {
+  flex: 1;
+  min-width: 0;
+}
+
+.quest-card-tools {
+  display: grid;
+  flex: 0 0 auto;
+  justify-items: end;
+  gap: 0.35rem;
+}
+
 .quest-card h3 {
   margin-top: 0.4rem;
   font-size: 1.08rem;
@@ -362,15 +374,6 @@
   text-decoration: line-through;
 }
 
-.manual-progress {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-  margin-top: 0.8rem;
-  color: var(--muted);
-  font-size: 0.8rem;
-}
-
 .conflict {
   margin-top: 0.75rem;
   padding: 0.55rem 0.7rem;
@@ -384,8 +387,22 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
+  justify-content: space-between;
   gap: 0.45rem;
   margin-top: 0.9rem;
+}
+
+.quest-state-actions,
+.quest-management-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.quest-management-actions {
+  justify-content: flex-end;
+  margin-inline-start: auto;
 }
 
 .button {
@@ -397,6 +414,20 @@
   font-size: 0.78rem;
   font-weight: 700;
   cursor: pointer;
+}
+
+.icon-button {
+  display: grid;
+  width: 2.2rem;
+  min-width: 2.2rem;
+  height: 2.2rem;
+  place-items: center;
+  padding: 0;
+}
+
+.icon-button svg {
+  width: 1rem;
+  height: 1rem;
 }
 
 .button:disabled {
@@ -469,8 +500,7 @@
 
 .quest-form input,
 .quest-form select,
-.quest-form textarea,
-.manual-progress input {
+.quest-form textarea {
   width: 100%;
   min-height: 2.55rem;
   padding: 0.55rem 0.65rem;
@@ -480,11 +510,6 @@
   background: #fff;
   font: inherit;
   font-size: 0.88rem;
-}
-
-.manual-progress input {
-  flex: 0 0 5rem;
-  width: 5rem;
 }
 
 .prerequisite-field {
@@ -686,13 +711,9 @@
     flex-direction: column;
   }
 
-  .quest-card-heading {
-    flex-direction: column;
-    gap: 0.45rem;
-  }
-
   .due-date {
     white-space: normal;
+    text-align: right;
   }
 
   .quest-card {

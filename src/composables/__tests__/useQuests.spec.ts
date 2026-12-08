@@ -271,15 +271,17 @@ describe('useQuests', () => {
     expect(useQuests().quests.value).toEqual(store.quests.value)
   })
 
-  it('requires a quest to be archived before permanently deleting it', () => {
-    browserStorage.setItem(
-      'goal-quest:data',
-      JSON.stringify({ version: 1, quests: [makeQuest({ id: 'planned' })] }),
-    )
-    const store = useQuests()
+  it.each(['planned', 'active', 'completed', 'archived'] as const)(
+    'permanently deletes a %s quest',
+    (status) => {
+      browserStorage.setItem(
+        'goal-quest:data',
+        JSON.stringify({ version: 1, quests: [makeQuest({ id: 'target', status })] }),
+      )
+      const store = useQuests()
 
-    expect(store.deleteQuest('planned', 'promote')).toBe(false)
-    expect(store.quests.value.map((quest) => quest.id)).toEqual(['planned'])
-    expect(store.error.value).toBe('Archive this quest before permanently deleting it.')
-  })
+      expect(store.deleteQuest('target', 'promote')).toBe(true)
+      expect(store.quests.value).toEqual([])
+    },
+  )
 })

@@ -164,10 +164,6 @@ export function useQuests() {
     if (!isReady.value) return false
     const quest = quests.value.find((candidate) => candidate.id === questId)
     if (!quest) return false
-    if (quest.status !== 'archived') {
-      error.value = 'Archive this quest before permanently deleting it.'
-      return false
-    }
 
     const deletedIds = new Set([questId])
     if (strategy === 'cascade') {

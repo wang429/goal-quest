@@ -20,7 +20,6 @@ const {
   deleteQuest,
   setQuestStatus,
   toggleChecklistItem,
-  setManualProgress,
 } = useQuests()
 
 const appVersion = __APP_VERSION__
@@ -102,9 +101,10 @@ function submitQuest(): void {
     prerequisiteIds: [...form.prerequisiteIds],
     ...(form.dueDate ? { dueDate: form.dueDate } : {}),
     checklistTitles: checklistTitles.value,
-    ...(form.manualProgress !== '' &&
+    ...(editingQuestId.value &&
+    form.manualProgress !== '' &&
     checklistTitles.value.length === 0 &&
-    (!editingQuestId.value || !hasChildren(editingQuestId.value))
+    !hasChildren(editingQuestId.value)
       ? { manualProgress: Number(form.manualProgress) }
       : {}),
   }
@@ -278,12 +278,6 @@ function parentTitle(quest: Quest): string {
   return quests.value.find((candidate) => candidate.id === quest.parentId)?.title ?? ''
 }
 
-function handleManualProgressChange(questId: string, event: Event): void {
-  if (event.target instanceof HTMLInputElement) {
-    setManualProgress(questId, event.target.value === '' ? undefined : Number(event.target.value))
-  }
-}
-
 function displayType(type: QuestType): string {
   return type === 'main' ? 'Main Quest' : type === 'major' ? 'Major Quest' : 'Side Quest'
 }
@@ -358,7 +352,7 @@ function displayStatus(status: Quest['status']): string {
               :style="{ marginInlineStart: `${Math.min(depth, 4) * 1.1}rem` }"
             >
               <div class="quest-card-heading">
-                <div>
+                <div class="quest-card-title">
                   <div class="quest-labels">
                     <span class="type-label">{{ displayType(quest.type) }}</span>
                     <span class="size-label">{{ quest.size === 'large' ? 'Large' : 'Small' }}</span>
@@ -366,9 +360,34 @@ function displayStatus(status: Quest['status']): string {
                   </div>
                   <h3>{{ quest.title }}</h3>
                 </div>
-                <time v-if="quest.dueDate" class="due-date" :datetime="quest.dueDate">
-                  Due {{ quest.dueDate }}
-                </time>
+                <div class="quest-card-tools">
+                  <button
+                    class="button button-secondary icon-button"
+                    type="button"
+                    :aria-label="`Edit ${quest.title}`"
+                    title="Edit quest"
+                    :disabled="!isReady || editingQuestId !== null"
+                    @click="startEditing(quest)"
+                  >
+                    <svg
+                      aria-hidden="true"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      stroke-width="1.8"
+                    >
+                      <path d="M12 20h9" />
+                      <path
+                        d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z"
+                      />
+                    </svg>
+                  </button>
+                  <time v-if="quest.dueDate" class="due-date" :datetime="quest.dueDate">
+                    Due {{ quest.dueDate }}
+                  </time>
+                </div>
               </div>
 
               <p v-if="dependencyConflicts.has(quest.id)" class="conflict" role="status">
@@ -400,102 +419,78 @@ function displayStatus(status: Quest['status']): string {
                 </li>
               </ul>
 
-              <label
-                v-if="quest.checklist.length === 0 && !hasChildren(quest.id)"
-                class="manual-progress"
-                :for="`manual-progress-${quest.id}`"
-              >
-                Manual progress (%)
-                <input
-                  :id="`manual-progress-${quest.id}`"
-                  type="number"
-                  min="0"
-                  max="100"
-                  step="1"
-                  :value="quest.manualProgress ?? ''"
-                  :disabled="!isReady || quest.status === 'archived'"
-                  @change="handleManualProgressChange(quest.id, $event)"
-                />
-              </label>
-
               <div class="quest-actions">
-                <template v-if="quest.status === 'planned'">
+                <div class="quest-state-actions">
+                  <template v-if="quest.status === 'planned'">
+                    <button
+                      class="button button-primary"
+                      type="button"
+                      :disabled="!isReady || !!activationMessage(quest)"
+                      @click="setQuestStatus(quest.id, 'active')"
+                    >
+                      Activate
+                    </button>
+                    <span v-if="activationMessage(quest)" class="availability">
+                      {{ activationMessage(quest) }}
+                    </span>
+                  </template>
                   <button
-                    class="button button-primary"
+                    v-if="quest.status === 'active'"
+                    class="button button-secondary"
                     type="button"
-                    :disabled="!isReady || !!activationMessage(quest)"
-                    @click="setQuestStatus(quest.id, 'active')"
+                    :disabled="!isReady"
+                    @click="setQuestStatus(quest.id, 'planned')"
                   >
-                    Activate
+                    Pause
                   </button>
-                  <span v-if="activationMessage(quest)" class="availability">
-                    {{ activationMessage(quest) }}
-                  </span>
-                </template>
-                <button
-                  v-if="quest.status === 'active'"
-                  class="button button-secondary"
-                  type="button"
-                  :disabled="!isReady"
-                  @click="setQuestStatus(quest.id, 'planned')"
-                >
-                  Pause
-                </button>
-                <button
-                  v-if="quest.status === 'active' || quest.status === 'planned'"
-                  class="button button-secondary"
-                  type="button"
-                  :disabled="!isReady"
-                  @click="setQuestStatus(quest.id, 'completed')"
-                >
-                  Mark complete
-                </button>
-                <button
-                  v-if="quest.status === 'completed'"
-                  class="button button-secondary"
-                  type="button"
-                  :disabled="!isReady"
-                  @click="setQuestStatus(quest.id, 'planned')"
-                >
-                  Reopen
-                </button>
-                <button
-                  v-if="quest.status !== 'archived'"
-                  class="button button-quiet"
-                  type="button"
-                  :disabled="!isReady"
-                  @click="setQuestStatus(quest.id, 'archived')"
-                >
-                  Archive
-                </button>
-                <button
-                  v-else
-                  class="button button-secondary"
-                  type="button"
-                  :disabled="!isReady"
-                  @click="setQuestStatus(quest.id, 'planned')"
-                >
-                  Restore
-                </button>
-                <button
-                  class="button button-secondary"
-                  type="button"
-                  :aria-label="`Edit ${quest.title}`"
-                  :disabled="!isReady || editingQuestId !== null"
-                  @click="startEditing(quest)"
-                >
-                  Edit
-                </button>
-                <button
-                  v-if="quest.status === 'archived'"
-                  class="button button-danger"
-                  type="button"
-                  :aria-label="`Permanently delete ${quest.title}`"
-                  :disabled="!isReady || editingQuestId !== null"
-                  @click="openDeleteDialog(quest, $event)"
-                >
-                  Delete
-                </button>
+                  <button
+                    v-if="quest.status === 'active' || quest.status === 'planned'"
+                    class="button button-secondary"
+                    type="button"
+                    :disabled="!isReady"
+                    @click="setQuestStatus(quest.id, 'completed')"
+                  >
+                    Mark complete
+                  </button>
+                  <button
+                    v-if="quest.status === 'completed'"
+                    class="button button-secondary"
+                    type="button"
+                    :disabled="!isReady"
+                    @click="setQuestStatus(quest.id, 'planned')"
+                  >
+                    Reopen
+                  </button>
+                </div>
+                <div class="quest-management-actions">
+                  <button
+                    v-if="quest.status !== 'archived'"
+                    class="button button-quiet"
+                    type="button"
+                    :disabled="!isReady"
+                    @click="setQuestStatus(quest.id, 'archived')"
+                  >
+                    Archive
+                  </button>
+                  <button
+                    v-else
+                    class="button button-secondary"
+                    type="button"
+                    :disabled="!isReady"
+                    @click="setQuestStatus(quest.id, 'planned')"
+                  >
+                    Restore
+                  </button>
+                  <button
+                    class="button button-danger"
+                    type="button"
+                    :aria-label="`Permanently delete ${quest.title}`"
+                    :disabled="!isReady || editingQuestId !== null"
+                    @click="openDeleteDialog(quest, $event)"
+                  >
+                    Delete
+                  </button>
+                </div>
               </div>
             </article>
           </div>
@@ -574,7 +569,7 @@ function displayStatus(status: Quest['status']): string {
             />
 
             <template
-              v-if="checklistTitles.length === 0 && (!editingQuestId || !hasChildren(editingQuestId))"
+              v-if="editingQuestId && checklistTitles.length === 0 && !hasChildren(editingQuestId)"
             >
               <label for="quest-manual-progress">
                 Manual progress <span class="optional">(optional, 0–100%)</span>

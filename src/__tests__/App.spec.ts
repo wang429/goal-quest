@@ -58,9 +58,46 @@ describe('App feedback links', () => {
     })
   })
 
-  it('asks whether to promote or remove subquests before deleting an archived quest', async () => {
+  it('shows manual progress only while editing an eligible quest', async () => {
     saveQuests(window.localStorage, [
-      makeQuest({ id: 'parent', title: 'Parent', status: 'archived' }),
+      makeQuest({ id: 'quest-1', title: 'Quest', manualProgress: 25 }),
+    ])
+    const wrapper = mount(App)
+
+    expect(wrapper.find('.manual-progress').exists()).toBe(false)
+    expect(wrapper.find('#quest-manual-progress').exists()).toBe(false)
+
+    await wrapper.get('[aria-label="Edit Quest"]').trigger('click')
+    const progressInput = wrapper.get('#quest-manual-progress')
+    expect((progressInput.element as HTMLInputElement).value).toBe('25')
+
+    await progressInput.setValue('65')
+    await wrapper.get('.quest-form').trigger('submit')
+
+    const savedQuest = JSON.parse(window.localStorage.getItem('goal-quest:data') ?? '{}').quests[0]
+    expect(savedQuest.manualProgress).toBe(65)
+    expect(wrapper.find('#quest-manual-progress').exists()).toBe(false)
+  })
+
+  it('places edit in the card heading and archive/delete in the right-side action group', () => {
+    saveQuests(window.localStorage, [makeQuest({ id: 'quest-1', title: 'Quest' })])
+    const wrapper = mount(App)
+    const card = wrapper.get('article')
+
+    expect(card.get('.quest-card-tools [aria-label="Edit Quest"]').attributes('aria-label')).toBe(
+      'Edit Quest',
+    )
+    expect(card.get('.quest-management-actions').text()).toContain('Archive')
+    expect(
+      card.get('.quest-management-actions [aria-label="Permanently delete Quest"]').attributes(
+        'aria-label',
+      ),
+    ).toBe('Permanently delete Quest')
+  })
+
+  it('asks whether to promote or remove subquests before deleting an active quest', async () => {
+    saveQuests(window.localStorage, [
+      makeQuest({ id: 'parent', title: 'Parent', status: 'active' }),
       makeQuest({ id: 'child', title: 'Child', parentId: 'parent' }),
       makeQuest({ id: 'dependent', prerequisiteIds: ['parent'] }),
     ])
@@ -84,9 +121,9 @@ describe('App feedback links', () => {
     wrapper.unmount()
   })
 
-  it('can delete an archived quest and all its nested subquests from the dialog', async () => {
+  it('can delete a planned quest and all its nested subquests from the dialog', async () => {
     saveQuests(window.localStorage, [
-      makeQuest({ id: 'parent', title: 'Parent', status: 'archived' }),
+      makeQuest({ id: 'parent', title: 'Parent', status: 'planned' }),
       makeQuest({ id: 'child', title: 'Child', parentId: 'parent' }),
       makeQuest({ id: 'grandchild', title: 'Grandchild', parentId: 'child' }),
       makeQuest({ id: 'dependent', prerequisiteIds: ['parent', 'child'] }),
