@@ -1,6 +1,8 @@
 import { ref } from 'vue'
 import {
   getActivationAvailability,
+  QUEST_LIMITS,
+  type ChecklistItem,
   type Quest,
   type QuestSize,
   type QuestType,
@@ -18,6 +20,8 @@ export interface NewQuest {
   checklistTitles: string[]
   manualProgress?: number
 }
+
+export type DeleteStrategy = 'promote' | 'cascade'
 
 export function useQuests() {
   const quests = ref<Quest[]>([])
@@ -74,6 +78,129 @@ export function useQuests() {
     }
 
     return persist([...quests.value, quest])
+  }
+
+  function updateQuest(questId: string, input: NewQuest): boolean {
+    if (!isReady.value) return false
+    const quest = quests.value.find((candidate) => candidate.id === questId)
+    if (!quest) return false
+    if (!input.title.trim()) {
+      error.value = 'Enter a quest title.'
+      return false
+    }
+
+    if (quest.status === 'active' && input.type !== quest.type) {
+      const activeQuests = quests.value.filter(
+        (candidate) =>
+          candidate.id !== questId &&
+          candidate.status === 'active' &&
+          candidate.type === input.type,
+      )
+      if (input.type === 'main' && activeQuests.length >= QUEST_LIMITS.activeMain) {
+        error.value = 'Only one Main Quest can be active at a time.'
+        return false
+      }
+      if (input.type === 'major' && activeQuests.length >= QUEST_LIMITS.activeMajor) {
+        error.value = 'Only three Major Quests can be active at a time.'
+        return false
+      }
+    }
+
+    const checklistTitles = input.checklistTitles.map((title) => title.trim()).filter(Boolean)
+    const hasChildren = quests.value.some((candidate) => candidate.parentId === questId)
+    if (
+      checklistTitles.length === 0 &&
+      !hasChildren &&
+      input.manualProgress !== undefined &&
+      (!Number.isFinite(input.manualProgress) ||
+        input.manualProgress < 0 ||
+        input.manualProgress > 100)
+    ) {
+      error.value = 'Manual progress must be between 0 and 100.'
+      return false
+    }
+
+    const reusableItems = new Map<string, ChecklistItem[]>()
+    for (const item of quest.checklist) {
+      const items = reusableItems.get(item.title) ?? []
+      items.push(item)
+      reusableItems.set(item.title, items)
+    }
+    const checklist = checklistTitles.map((title) => {
+      const matchingItems = reusableItems.get(title)
+      const matchingItem = matchingItems?.shift()
+      return matchingItem ?? { id: crypto.randomUUID(), title, completed: false }
+    })
+
+    const updatedQuest: Quest = {
+      ...quest,
+      title: input.title.trim(),
+      type: input.type,
+      size: input.size,
+      parentId: input.parentId,
+      prerequisiteIds: [...input.prerequisiteIds],
+      ...(input.dueDate ? { dueDate: input.dueDate } : {}),
+      checklist,
+      updatedAt: new Date().toISOString(),
+    }
+    if (!input.dueDate) delete updatedQuest.dueDate
+    if (checklist.length > 0) {
+      delete updatedQuest.manualProgress
+    } else if (hasChildren) {
+      if (quest.manualProgress === undefined) delete updatedQuest.manualProgress
+      else updatedQuest.manualProgress = quest.manualProgress
+    } else if (input.manualProgress === undefined) {
+      delete updatedQuest.manualProgress
+    } else {
+      updatedQuest.manualProgress = input.manualProgress
+    }
+
+    return persist(
+      quests.value.map((candidate) => (candidate.id === questId ? updatedQuest : candidate)),
+    )
+  }
+
+  function deleteQuest(questId: string, strategy: DeleteStrategy): boolean {
+    if (!isReady.value) return false
+    const quest = quests.value.find((candidate) => candidate.id === questId)
+    if (!quest) return false
+    if (quest.status !== 'archived') {
+      error.value = 'Archive this quest before permanently deleting it.'
+      return false
+    }
+
+    const deletedIds = new Set([questId])
+    if (strategy === 'cascade') {
+      function collectDescendants(parentId: string): void {
+        for (const child of quests.value.filter((candidate) => candidate.parentId === parentId)) {
+          deletedIds.add(child.id)
+          collectDescendants(child.id)
+        }
+      }
+
+      collectDescendants(questId)
+    }
+
+    const now = new Date().toISOString()
+    const nextQuests = quests.value.flatMap((candidate) => {
+      if (deletedIds.has(candidate.id)) return []
+
+      const parentId =
+        strategy === 'promote' && candidate.parentId === questId
+          ? quest.parentId
+          : candidate.parentId
+      const prerequisiteIds = candidate.prerequisiteIds.filter((id) => !deletedIds.has(id))
+      if (
+        parentId === candidate.parentId &&
+        prerequisiteIds.length === candidate.prerequisiteIds.length
+      ) {
+        return [candidate]
+      }
+
+      return [{ ...candidate, parentId, prerequisiteIds, updatedAt: now }]
+    })
+
+    return persist(nextQuests)
   }
 
   function setQuestStatus(questId: string, status: QuestStatus): boolean {
@@ -143,6 +270,8 @@ export function useQuests() {
     error,
     isReady,
     createQuest,
+    updateQuest,
+    deleteQuest,
     setQuestStatus,
     toggleChecklistItem,
     setManualProgress,

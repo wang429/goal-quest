@@ -5,8 +5,10 @@ Goal Quest is a personal, local-first goals tracker. Organize goals as Main, Maj
 ## Current features
 
 - Create quests with a type, size, optional parent, due date, prerequisites, and checklist.
+- Edit quest details, including their checklist and progress, without changing their status.
 - Activate up to 15 quests at once, with a limit of 1 active Main Quest and 3 active Major Quests.
 - Mark quests complete explicitly, pause them, or archive and restore them.
+- Permanently delete archived quests, choosing to promote their subquests or delete the entire nested group. Prerequisite links to deleted quests are removed.
 - Track checklist and direct-subquest completion separately, or set manual progress on a quest without either.
 - Save quest data in this browser using `localStorage`.
 

@@ -424,6 +424,15 @@
   background: transparent;
 }
 
+.button-danger {
+  color: #fff;
+  background: #8b3c32;
+}
+
+.button-danger:hover:not(:disabled) {
+  background: #713027;
+}
+
 .availability {
   color: #805c24;
   font-size: 0.77rem;
@@ -439,6 +448,17 @@
   display: grid;
   gap: 0.5rem;
   margin-top: 1rem;
+}
+
+.form-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr));
+  gap: 0.5rem;
+  margin-top: 0.55rem;
+}
+
+.form-actions .button {
+  min-height: 2.65rem;
 }
 
 .quest-form label {
@@ -536,13 +556,95 @@
 .create-button {
   width: 100%;
   min-height: 2.65rem;
-  margin-top: 0.55rem;
   font-size: 0.9rem;
 }
 
 .form-footnote {
   margin-top: 0.15rem;
   text-align: center;
+}
+
+.dialog-backdrop {
+  position: fixed;
+  z-index: 10;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  background: rgb(25 34 29 / 52%);
+}
+
+.delete-dialog {
+  width: min(100%, 34rem);
+  padding: 1.4rem;
+  border: 1px solid var(--line);
+  border-radius: 0.9rem;
+  background: #fff;
+  box-shadow: 0 16px 48px rgb(20 30 25 / 22%);
+}
+
+.delete-dialog h2 {
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 1.45rem;
+  font-weight: 600;
+}
+
+.delete-dialog > p {
+  margin-top: 0.65rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.delete-form {
+  display: grid;
+  gap: 1rem;
+  margin-top: 1rem;
+}
+
+.delete-options {
+  display: grid;
+  gap: 0.7rem;
+  margin: 0;
+  padding: 0.85rem;
+  border: 1px solid var(--line);
+  border-radius: 0.65rem;
+}
+
+.delete-options legend {
+  padding: 0 0.25rem;
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
+.delete-options label {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  font-size: 0.86rem;
+  cursor: pointer;
+}
+
+.delete-options input {
+  flex: 0 0 auto;
+  width: 1rem;
+  height: 1rem;
+  margin-top: 0.2rem;
+  accent-color: var(--accent);
+}
+
+.delete-options small {
+  display: block;
+  margin-top: 0.15rem;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 400;
+}
+
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 0.55rem;
 }
 
 :is(button, input, select, textarea, a):focus-visible {

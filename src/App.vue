@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive } from 'vue'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
 import {
   getActivationAvailability,
   getDependencyConflicts,
@@ -9,10 +9,19 @@ import {
   type QuestSize,
   type QuestType,
 } from './domain/quest'
-import { useQuests } from './composables/useQuests'
+import { useQuests, type DeleteStrategy, type NewQuest } from './composables/useQuests'
 
-const { quests, error, isReady, createQuest, setQuestStatus, toggleChecklistItem, setManualProgress } =
-  useQuests()
+const {
+  quests,
+  error,
+  isReady,
+  createQuest,
+  updateQuest,
+  deleteQuest,
+  setQuestStatus,
+  toggleChecklistItem,
+  setManualProgress,
+} = useQuests()
 
 const appVersion = __APP_VERSION__
 const buildLabel =
@@ -37,7 +46,19 @@ const form = reactive({
   manualProgress: '',
 })
 
+const editingQuestId = ref<string | null>(null)
+const deleteTargetQuestId = ref<string | null>(null)
+const deleteStrategy = ref<DeleteStrategy>('promote')
+const deleteTrigger = ref<HTMLButtonElement | null>(null)
+const deleteCancelButton = ref<HTMLButtonElement | null>(null)
+const deleteDialog = ref<HTMLElement | null>(null)
 const activeQuests = computed(() => quests.value.filter((quest) => quest.status === 'active'))
+const deleteTargetQuest = computed(() =>
+  quests.value.find((quest) => quest.id === deleteTargetQuestId.value),
+)
+const deleteSubquestCount = computed(() =>
+  deleteTargetQuestId.value ? descendantCount(deleteTargetQuestId.value) : 0,
+)
 const dependencyConflicts = computed(
   () => new Set(getDependencyConflicts(quests.value).map((conflict) => conflict.questId)),
 )
@@ -47,6 +68,12 @@ const checklistTitles = computed(() =>
     .map((title) => title.trim())
     .filter(Boolean),
 )
+
+watch(deleteTargetQuestId, async (questId) => {
+  if (!questId) return
+  await nextTick()
+  deleteCancelButton.value?.focus()
+})
 
 const questRows = computed(() => {
   const rows: { quest: Quest; depth: number }[] = []
@@ -67,7 +94,7 @@ const questRows = computed(() => {
 })
 
 function submitQuest(): void {
-  const created = createQuest({
+  const input: NewQuest = {
     title: form.title,
     type: form.type,
     size: form.size,
@@ -75,13 +102,22 @@ function submitQuest(): void {
     prerequisiteIds: [...form.prerequisiteIds],
     ...(form.dueDate ? { dueDate: form.dueDate } : {}),
     checklistTitles: checklistTitles.value,
-    ...(form.manualProgress !== '' && checklistTitles.value.length === 0
+    ...(form.manualProgress !== '' &&
+    checklistTitles.value.length === 0 &&
+    (!editingQuestId.value || !hasChildren(editingQuestId.value))
       ? { manualProgress: Number(form.manualProgress) }
       : {}),
-  })
+  }
+  const saved = editingQuestId.value
+    ? updateQuest(editingQuestId.value, input)
+    : createQuest(input)
 
-  if (!created) return
+  if (!saved) return
 
+  cancelEditing()
+}
+
+function resetForm(): void {
   form.title = ''
   form.type = 'side'
   form.size = 'small'
@@ -90,6 +126,111 @@ function submitQuest(): void {
   form.dueDate = ''
   form.checklistText = ''
   form.manualProgress = ''
+}
+
+function startEditing(quest: Quest): void {
+  editingQuestId.value = quest.id
+  form.title = quest.title
+  form.type = quest.type
+  form.size = quest.size
+  form.parentId = quest.parentId ?? ''
+  form.prerequisiteIds = [...quest.prerequisiteIds]
+  form.dueDate = quest.dueDate ?? ''
+  form.checklistText = quest.checklist.map((item) => item.title).join('\n')
+  form.manualProgress = quest.manualProgress === undefined ? '' : String(quest.manualProgress)
+}
+
+function cancelEditing(): void {
+  editingQuestId.value = null
+  resetForm()
+}
+
+function parentOptions(): Quest[] {
+  return quests.value.filter((candidate) => {
+    if (candidate.id === editingQuestId.value) return false
+    if (candidate.status === 'archived' && candidate.id !== form.parentId) return false
+    return !editingQuestId.value || !isDescendant(candidate.id, editingQuestId.value)
+  })
+}
+
+function prerequisiteOptions(): Quest[] {
+  return quests.value.filter((candidate) => {
+    if (candidate.id === editingQuestId.value) return false
+    if (candidate.status === 'archived' && !form.prerequisiteIds.includes(candidate.id)) return false
+    return !editingQuestId.value || !dependsOn(candidate.id, editingQuestId.value)
+  })
+}
+
+function isDescendant(questId: string, ancestorId: string): boolean {
+  let quest = quests.value.find((candidate) => candidate.id === questId)
+  const visited = new Set<string>()
+  while (quest?.parentId && !visited.has(quest.id)) {
+    if (quest.parentId === ancestorId) return true
+    visited.add(quest.id)
+    quest = quests.value.find((candidate) => candidate.id === quest?.parentId)
+  }
+  return false
+}
+
+function dependsOn(questId: string, prerequisiteId: string, visited = new Set<string>()): boolean {
+  if (visited.has(questId)) return false
+  visited.add(questId)
+  const quest = quests.value.find((candidate) => candidate.id === questId)
+  if (!quest) return false
+  if (quest.prerequisiteIds.includes(prerequisiteId)) return true
+  return quest.prerequisiteIds.some((id) => dependsOn(id, prerequisiteId, visited))
+}
+
+function descendantCount(questId: string): number {
+  const children = quests.value.filter((candidate) => candidate.parentId === questId)
+  return children.reduce((count, child) => count + 1 + descendantCount(child.id), 0)
+}
+
+function openDeleteDialog(quest: Quest, event: MouseEvent): void {
+  if (event.currentTarget instanceof HTMLButtonElement) {
+    deleteTrigger.value = event.currentTarget
+  }
+  deleteTargetQuestId.value = quest.id
+  deleteStrategy.value = 'promote'
+}
+
+function closeDeleteDialog(): void {
+  deleteTargetQuestId.value = null
+  deleteStrategy.value = 'promote'
+  void nextTick(() => {
+    if (deleteTrigger.value?.isConnected) deleteTrigger.value.focus()
+    else document.getElementById('quests-heading')?.focus()
+    deleteTrigger.value = null
+  })
+}
+
+function confirmDelete(): void {
+  const questId = deleteTargetQuestId.value
+  if (!questId || !deleteQuest(questId, deleteStrategy.value)) return
+  if (editingQuestId.value === questId) cancelEditing()
+  closeDeleteDialog()
+}
+
+function handleDeleteDialogKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    closeDeleteDialog()
+    return
+  }
+  if (event.key !== 'Tab' || !deleteDialog.value) return
+
+  const focusable = deleteDialog.value.querySelectorAll<HTMLElement>(
+    'input:not(:disabled), button:not(:disabled)',
+  )
+  const first = focusable.item(0)
+  const last = focusable.item(focusable.length - 1)
+  if (event.shiftKey && document.activeElement === first) {
+    event.preventDefault()
+    last.focus()
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault()
+    first.focus()
+  }
 }
 
 function activationMessage(quest: Quest): string | null {
@@ -154,7 +295,7 @@ function displayStatus(status: Quest['status']): string {
 
 <template>
   <div class="app-shell">
-    <header class="app-header">
+    <header class="app-header" :inert="deleteTargetQuestId !== null">
       <a class="brand" href="#" aria-label="Quest Log home">
         <span class="brand-mark" aria-hidden="true">Q</span>
         <span>Quest Log</span>
@@ -162,7 +303,7 @@ function displayStatus(status: Quest['status']): string {
       <p class="privacy-note">Your quests stay in this browser.</p>
     </header>
 
-    <main>
+    <main :inert="deleteTargetQuestId !== null">
       <section class="welcome">
         <p class="eyebrow">YOUR PERSONAL ADVENTURE</p>
         <h1>Make progress, one quest at a time.</h1>
@@ -193,7 +334,7 @@ function displayStatus(status: Quest['status']): string {
           <div class="section-heading">
             <div>
               <p class="eyebrow">THE ADVENTURE SO FAR</p>
-              <h2 id="quests-heading">Your quests</h2>
+              <h2 id="quests-heading" tabindex="-1">Your quests</h2>
             </div>
             <span class="quest-total">{{ quests.length }} total</span>
           </div>
@@ -336,14 +477,33 @@ function displayStatus(status: Quest['status']): string {
                 >
                   Restore
                 </button>
+                <button
+                  class="button button-secondary"
+                  type="button"
+                  :aria-label="`Edit ${quest.title}`"
+                  :disabled="!isReady || editingQuestId !== null"
+                  @click="startEditing(quest)"
+                >
+                  Edit
+                </button>
+                <button
+                  v-if="quest.status === 'archived'"
+                  class="button button-danger"
+                  type="button"
+                  :aria-label="`Permanently delete ${quest.title}`"
+                  :disabled="!isReady || editingQuestId !== null"
+                  @click="openDeleteDialog(quest, $event)"
+                >
+                  Delete
+                </button>
               </div>
             </article>
           </div>
         </section>
 
         <aside class="create-panel">
-          <p class="eyebrow">START SOMETHING</p>
-          <h2>Create a quest</h2>
+          <p class="eyebrow">{{ editingQuestId ? 'UPDATE THIS QUEST' : 'START SOMETHING' }}</p>
+          <h2>{{ editingQuestId ? 'Edit quest' : 'Create a quest' }}</h2>
           <form class="quest-form" @submit.prevent="submitQuest">
             <label for="quest-title">Quest title</label>
             <input id="quest-title" v-model="form.title" type="text" maxlength="120" required :disabled="!isReady" />
@@ -370,7 +530,7 @@ function displayStatus(status: Quest['status']): string {
             <select id="quest-parent" v-model="form.parentId" :disabled="!isReady">
               <option value="">No parent</option>
               <option
-                v-for="quest in quests.filter((candidate) => candidate.status !== 'archived')"
+                v-for="quest in parentOptions()"
                 :key="quest.id"
                 :value="quest.id"
               >
@@ -383,7 +543,7 @@ function displayStatus(status: Quest['status']): string {
               <p class="field-help">All selected quests must be complete before this quest can activate.</p>
               <div class="prerequisite-options">
                 <label
-                  v-for="quest in quests.filter((candidate) => candidate.status !== 'archived')"
+                  v-for="quest in prerequisiteOptions()"
                   :key="quest.id"
                   class="prerequisite-option"
                 >
@@ -395,7 +555,7 @@ function displayStatus(status: Quest['status']): string {
                   />
                   <span>{{ quest.title }}</span>
                 </label>
-                <span v-if="quests.filter((quest) => quest.status !== 'archived').length === 0" class="field-help">
+                <span v-if="prerequisiteOptions().length === 0" class="field-help">
                   Add another quest first to create a quest chain.
                 </span>
               </div>
@@ -413,12 +573,14 @@ function displayStatus(status: Quest['status']): string {
               :disabled="!isReady"
             />
 
-            <template v-if="checklistTitles.length === 0">
-              <label for="new-manual-progress">
+            <template
+              v-if="checklistTitles.length === 0 && (!editingQuestId || !hasChildren(editingQuestId))"
+            >
+              <label for="quest-manual-progress">
                 Manual progress <span class="optional">(optional, 0–100%)</span>
               </label>
               <input
-                id="new-manual-progress"
+                id="quest-manual-progress"
                 v-model="form.manualProgress"
                 type="number"
                 min="0"
@@ -429,16 +591,94 @@ function displayStatus(status: Quest['status']): string {
               />
             </template>
 
-            <button class="button button-primary create-button" type="submit" :disabled="!isReady">
-              Add quest
-            </button>
-            <p class="form-footnote">New quests start planned. Activate them when you're ready.</p>
+            <div class="form-actions">
+              <button class="button button-primary create-button" type="submit" :disabled="!isReady">
+                {{ editingQuestId ? 'Save changes' : 'Add quest' }}
+              </button>
+              <button
+                v-if="editingQuestId"
+                class="button button-secondary"
+                type="button"
+                @click="cancelEditing"
+              >
+                Cancel edit
+              </button>
+            </div>
+            <p class="form-footnote">
+              {{
+                editingQuestId
+                  ? "Editing keeps this quest's current status. Save or cancel before editing another quest or deleting one."
+                  : "New quests start planned. Activate them when you're ready."
+              }}
+            </p>
           </form>
         </aside>
       </div>
     </main>
 
-    <footer class="app-footer" aria-label="Application feedback and version">
+    <div
+      v-if="deleteTargetQuest"
+      class="dialog-backdrop"
+      role="presentation"
+      tabindex="-1"
+      @click.self="closeDeleteDialog"
+    >
+      <section
+        class="delete-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="delete-dialog-title"
+        ref="deleteDialog"
+        tabindex="-1"
+        @keydown="handleDeleteDialogKeydown"
+      >
+        <h2 id="delete-dialog-title">Permanently delete {{ deleteTargetQuest.title }}?</h2>
+        <p>
+          This cannot be undone. Prerequisite links to deleted quests will be removed from
+          the remaining quests.
+        </p>
+        <form class="delete-form" @submit.prevent="confirmDelete">
+          <fieldset v-if="deleteSubquestCount > 0" class="delete-options">
+            <legend>What should happen to its subquest tree ({{ deleteSubquestCount }} total)?</legend>
+            <label>
+              <input v-model="deleteStrategy" type="radio" value="promote" />
+              <span>
+                <strong>Promote subquests</strong>
+                <small>Move direct subquests up one level and keep deeper ones nested.</small>
+              </span>
+            </label>
+            <label>
+              <input v-model="deleteStrategy" type="radio" value="cascade" />
+              <span>
+                <strong>Delete subquests too</strong>
+                <small>
+                  Permanently delete {{ deleteSubquestCount }}
+                  {{ deleteSubquestCount === 1 ? 'subquest' : 'subquests' }}.
+                </small>
+              </span>
+            </label>
+          </fieldset>
+          <p v-else>This quest has no subquests.</p>
+          <div class="dialog-actions">
+            <button
+              ref="deleteCancelButton"
+              class="button button-secondary"
+              type="button"
+              @click="closeDeleteDialog"
+            >
+              Cancel
+            </button>
+            <button class="button button-danger" type="submit">Delete permanently</button>
+          </div>
+        </form>
+      </section>
+    </div>
+
+    <footer
+      class="app-footer"
+      aria-label="Application feedback and version"
+      :inert="deleteTargetQuestId !== null"
+    >
       <nav class="feedback-links" aria-label="Feedback">
         <a
           :href="bugReportUrl"
