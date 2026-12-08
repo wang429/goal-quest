@@ -30,12 +30,15 @@
   font-size: 0.75rem;
 }
 
-.feedback-links,
-.build-info {
+.feedback-links {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
   gap: 0.8rem;
+}
+
+.build-info {
+  text-align: center;
 }
 
 .feedback-links a {

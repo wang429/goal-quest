@@ -456,9 +456,7 @@ function displayStatus(status: Quest['status']): string {
         </a>
       </nav>
       <div class="build-info">
-        <span>v{{ appVersion }}</span>
-        <span aria-hidden="true">·</span>
-        <span>{{ buildLabel }}</span>
+        v{{ appVersion }} · {{ buildLabel }}
       </div>
     </footer>
   </div>
