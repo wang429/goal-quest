@@ -53,6 +53,12 @@ const deleteTrigger = ref<HTMLButtonElement | null>(null)
 const deleteCancelButton = ref<HTMLButtonElement | null>(null)
 const deleteDialog = ref<HTMLElement | null>(null)
 const activeQuests = computed(() => quests.value.filter((quest) => quest.status === 'active'))
+const statusFilter = ref<'all' | Quest['status']>('all')
+const typeFilter = ref<'all' | QuestType>('all')
+const searchFilter = ref('')
+const sortOrder = ref<'status' | 'title' | 'due-date' | 'created-newest' | 'created-oldest'>(
+  'status',
+)
 const deleteTargetQuest = computed(() =>
   quests.value.find((quest) => quest.id === deleteTargetQuestId.value),
 )
@@ -77,11 +83,55 @@ watch(deleteTargetQuestId, async (questId) => {
 
 const questRows = computed(() => {
   const rows: { quest: Quest; depth: number }[] = []
+  const query = searchFilter.value.trim().toLocaleLowerCase()
+  const visibleQuests = quests.value.filter((quest) => {
+    if (statusFilter.value !== 'all' && quest.status !== statusFilter.value) return false
+    if (typeFilter.value !== 'all' && quest.type !== typeFilter.value) return false
+    return !query || quest.title.toLocaleLowerCase().includes(query)
+  })
+  const visibleIds = new Set(visibleQuests.map((quest) => quest.id))
+
+  function visibleParentId(quest: Quest): string | null {
+    if (!quest.parentId) return null
+    let parent = quests.value.find((candidate) => candidate.id === quest.parentId)
+    while (parent) {
+      if (visibleIds.has(parent.id)) return parent.id
+      parent = quests.value.find((candidate) => candidate.id === parent?.parentId)
+    }
+    return null
+  }
+
+  function compare(left: Quest, right: Quest): number {
+    switch (sortOrder.value) {
+      case 'title':
+        return left.title.localeCompare(right.title, undefined, { sensitivity: 'base' })
+      case 'due-date':
+        if (!left.dueDate && !right.dueDate) return left.title.localeCompare(right.title)
+        if (!left.dueDate) return 1
+        if (!right.dueDate) return -1
+        return left.dueDate.localeCompare(right.dueDate)
+      case 'created-newest':
+        return right.createdAt.localeCompare(left.createdAt)
+      case 'created-oldest':
+        return left.createdAt.localeCompare(right.createdAt)
+      case 'status':
+      default: {
+        const rank: Record<Quest['status'], number> = {
+          active: 0,
+          planned: 1,
+          completed: 2,
+          archived: 3,
+        }
+        const rankDifference = rank[left.status] - rank[right.status]
+        return rankDifference || right.createdAt.localeCompare(left.createdAt)
+      }
+    }
+  }
 
   function appendChildren(parentId: string | null, depth: number): void {
-    const children = quests.value
-      .filter((quest) => quest.parentId === parentId)
-      .sort((left, right) => left.createdAt.localeCompare(right.createdAt))
+    const children = visibleQuests
+      .filter((quest) => visibleParentId(quest) === parentId)
+      .sort(compare)
 
     for (const quest of children) {
       rows.push({ quest, depth })
@@ -331,7 +381,48 @@ function displayStatus(status: Quest['status']): string {
               <p class="eyebrow">THE ADVENTURE SO FAR</p>
               <h2 id="quests-heading" tabindex="-1">Your quests</h2>
             </div>
-            <span class="quest-total">{{ quests.length }} total</span>
+            <span class="quest-total">{{ questRows.length }} of {{ quests.length }} total</span>
+          </div>
+
+          <div class="quest-controls" aria-label="Quest filters and ordering">
+            <label class="quest-control">
+              <span>Status</span>
+              <select id="quest-status-filter" v-model="statusFilter">
+                <option value="all">All statuses</option>
+                <option value="active">Active</option>
+                <option value="planned">Planned</option>
+                <option value="completed">Completed</option>
+                <option value="archived">Archived</option>
+              </select>
+            </label>
+            <label class="quest-control">
+              <span>Type</span>
+              <select id="quest-type-filter" v-model="typeFilter">
+                <option value="all">All types</option>
+                <option value="main">Main Quest</option>
+                <option value="major">Major Quest</option>
+                <option value="side">Side Quest</option>
+              </select>
+            </label>
+            <label class="quest-control quest-search">
+              <span>Search</span>
+              <input
+                id="quest-search"
+                v-model="searchFilter"
+                type="search"
+                placeholder="Search quests"
+              />
+            </label>
+            <label class="quest-control">
+              <span>Order</span>
+              <select id="quest-sort" v-model="sortOrder">
+                <option value="status">Active first</option>
+                <option value="title">Title A-Z</option>
+                <option value="due-date">Due date</option>
+                <option value="created-newest">Newest first</option>
+                <option value="created-oldest">Oldest first</option>
+              </select>
+            </label>
           </div>
 
           <div v-if="!isReady" class="empty-state">
@@ -342,6 +433,10 @@ function displayStatus(status: Quest['status']): string {
             <span class="empty-icon" aria-hidden="true">✦</span>
             <h3>Your first quest starts here</h3>
             <p>Create a Main Quest, break it into smaller steps, or start with a Side Quest.</p>
+          </div>
+          <div v-else-if="questRows.length === 0" class="empty-state">
+            <h3>No quests match these filters</h3>
+            <p>Try a different status, type, or search.</p>
           </div>
 
           <div v-else class="quest-list">

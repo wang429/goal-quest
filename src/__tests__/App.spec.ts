@@ -101,6 +101,36 @@ describe('App feedback links', () => {
     ).toBe('Permanently delete Quest')
   })
 
+  it('orders active quests above archived quests by default', () => {
+    saveQuests(window.localStorage, [
+      makeQuest({ id: 'archived', title: 'Archived quest', status: 'archived' }),
+      makeQuest({ id: 'active', title: 'Active quest', status: 'active' }),
+    ])
+    const wrapper = mount(App)
+
+    expect(wrapper.findAll('article h3').map((heading) => heading.text())).toEqual([
+      'Active quest',
+      'Archived quest',
+    ])
+  })
+
+  it('filters quests by status and sorts visible quests by title', async () => {
+    saveQuests(window.localStorage, [
+      makeQuest({ id: 'active-z', title: 'Zulu', status: 'active' }),
+      makeQuest({ id: 'active-a', title: 'Alpha', status: 'active' }),
+      makeQuest({ id: 'planned', title: 'Bravo', status: 'planned' }),
+    ])
+    const wrapper = mount(App)
+
+    await wrapper.get('#quest-status-filter').setValue('active')
+    await wrapper.get('#quest-sort').setValue('title')
+
+    expect(wrapper.findAll('article h3').map((heading) => heading.text())).toEqual([
+      'Alpha',
+      'Zulu',
+    ])
+  })
+
   it('asks whether to promote or remove subquests before deleting an active quest', async () => {
     saveQuests(window.localStorage, [
       makeQuest({ id: 'parent', title: 'Parent', status: 'active' }),
