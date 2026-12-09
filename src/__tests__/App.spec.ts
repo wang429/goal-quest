@@ -62,6 +62,7 @@ describe('App feedback links', () => {
     ])
     const wrapper = mount(App)
 
+    await wrapper.get('[aria-label="Enter edit mode"]').trigger('click')
     await wrapper.get('[aria-label="Edit Old title"]').trigger('click')
     expect(wrapper.get('.quest-dialog h2').text()).toBe('Edit quest')
     expect((wrapper.get('#quest-title').element as HTMLInputElement).value).toBe('Old title')
@@ -95,6 +96,7 @@ describe('App feedback links', () => {
     expect(card.get('.quest-description').text()).toBe('A little context for this quest')
     expect(card.text()).not.toContain('An update kept off the card')
 
+    await wrapper.get('[aria-label="Enter edit mode"]').trigger('click')
     await wrapper.get('[aria-label="Edit Quest"]').trigger('click')
     expect((wrapper.get('#quest-description').element as HTMLTextAreaElement).value).toBe(
       'A little context for this quest',
@@ -140,7 +142,7 @@ describe('App feedback links', () => {
     ])
     const wrapper = mount(App)
 
-    await wrapper.get('[aria-label="Edit notes for Quest"]').trigger('click')
+    await wrapper.get('[aria-label="Notes for Quest"]').trigger('click')
     const notesDialog = wrapper.get('.notes-dialog')
     expect(notesDialog.get('h2').text()).toBe('Notes for Quest')
     expect(notesDialog.find('#quest-title').exists()).toBe(false)
@@ -152,7 +154,8 @@ describe('App feedback links', () => {
     await notesDialog.get('.quest-form').trigger('submit')
 
     expect(notesDialog.attributes('open')).toBeUndefined()
-    expect(wrapper.get('[aria-label="Edit notes for Quest"]').text()).toBe('Notes')
+    expect(wrapper.get('[aria-label="Notes for Quest"]').text().trim()).toBe('Notes')
+    expect(wrapper.get('[aria-label="Notes for Quest"] svg').attributes('aria-hidden')).toBe('true')
     const savedQuest = JSON.parse(window.localStorage.getItem('goal-quest:data') ?? '{}').quests[0]
     expect(savedQuest).toMatchObject({
       title: 'Quest',
@@ -162,6 +165,7 @@ describe('App feedback links', () => {
       dueDate: '2026-02-01',
     })
 
+    await wrapper.get('[aria-label="Enter edit mode"]').trigger('click')
     await wrapper.get('[aria-label="Edit Quest"]').trigger('click')
     expect((wrapper.get('#quest-notes').element as HTMLTextAreaElement).value).toBe('Updated note')
   })
@@ -180,7 +184,7 @@ describe('App feedback links', () => {
     expect(wrapper.get('.quest-dialog').attributes('open')).toBeUndefined()
   })
 
-  it('shows manual progress only while editing an eligible quest', async () => {
+  it('updates eligible manual progress in view mode and retains the edit form control', async () => {
     saveQuests(window.localStorage, [
       makeQuest({ id: 'quest-1', title: 'Quest', manualProgress: 25 }),
     ])
@@ -190,9 +194,27 @@ describe('App feedback links', () => {
     expect(wrapper.find('#quest-manual-progress').exists()).toBe(false)
 
     await wrapper.get('#status-toggle-planned').trigger('click')
+    const quickProgress = wrapper.get('#manual-progress-quest-1')
+    expect((quickProgress.element as HTMLInputElement).value).toBe('25')
+    const percentageInput = wrapper.get('#manual-progress-number-quest-1')
+    expect((percentageInput.element as HTMLInputElement).value).toBe('25')
+    expect(percentageInput.attributes('maxlength')).toBe('3')
+    expect(percentageInput.attributes('inputmode')).toBe('numeric')
+    await percentageInput.setValue('100')
+    expect((quickProgress.element as HTMLInputElement).value).toBe('100')
+    await percentageInput.setValue('42')
+    expect((quickProgress.element as HTMLInputElement).value).toBe('42')
+    await quickProgress.setValue('65')
+    expect((percentageInput.element as HTMLInputElement).value).toBe('65')
+    expect(
+      JSON.parse(window.localStorage.getItem('goal-quest:data') ?? '{}').quests[0].manualProgress,
+    ).toBe(65)
+
+    await wrapper.get('[aria-label="Enter edit mode"]').trigger('click')
+    expect(quickProgress.element.closest('[draggable="true"]')).toBeNull()
     await wrapper.get('[aria-label="Edit Quest"]').trigger('click')
     const progressInput = wrapper.get('#quest-manual-progress')
-    expect((progressInput.element as HTMLInputElement).value).toBe('25')
+    expect((progressInput.element as HTMLInputElement).value).toBe('65')
 
     await progressInput.setValue('65')
     await wrapper.get('.quest-form').trigger('submit')
@@ -202,10 +224,50 @@ describe('App feedback links', () => {
     expect(wrapper.find('#quest-manual-progress').exists()).toBe(false)
   })
 
+  it('locks progress and checklist controls on completed quests until reopened', async () => {
+    saveQuests(window.localStorage, [
+      makeQuest({
+        id: 'completed-progress',
+        title: 'Progress quest',
+        status: 'completed',
+        manualProgress: 35,
+      }),
+      makeQuest({
+        id: 'completed-checklist',
+        title: 'Checklist quest',
+        status: 'completed',
+        checklist: [{ id: 'item-1', title: 'First step', completed: false }],
+      }),
+    ])
+    const wrapper = mount(App)
+    await wrapper.get('#status-group-completed summary').trigger('click')
+
+    const progressCard = wrapper
+      .findAll('.quest-card')
+      .find((card) => card.get('h3').text() === 'Progress quest')
+    const checklistCard = wrapper
+      .findAll('.quest-card')
+      .find((card) => card.get('h3').text() === 'Checklist quest')
+    if (!progressCard || !checklistCard) throw new Error('Expected both completed quests.')
+
+    expect(progressCard.get('.quick-progress-slider').attributes('disabled')).toBeDefined()
+    expect(progressCard.get('.quick-progress-number input').attributes('disabled')).toBeDefined()
+    expect(checklistCard.get('input[type="checkbox"]').attributes('disabled')).toBeDefined()
+
+    await wrapper.get('[aria-label="Enter edit mode"]').trigger('click')
+    await progressCard.get('[aria-label="Edit Progress quest"]').trigger('click')
+    expect(wrapper.get('#quest-manual-progress').attributes('disabled')).toBeDefined()
+    await wrapper.get('[aria-label="Close quest dialog"]').trigger('click')
+
+    await checklistCard.get('[aria-label="Edit Checklist quest"]').trigger('click')
+    expect(wrapper.get('#quest-checklist').attributes('disabled')).toBeDefined()
+  })
+
   it('places edit in the card heading and archive/delete in the right-side action group', async () => {
     saveQuests(window.localStorage, [makeQuest({ id: 'quest-1', title: 'Quest' })])
     const wrapper = mount(App)
     await wrapper.get('#status-toggle-planned').trigger('click')
+    await wrapper.get('[aria-label="Enter edit mode"]').trigger('click')
     const card = wrapper.get('article')
 
     expect(card.get('.quest-card-tools [aria-label="Edit Quest"]').attributes('aria-label')).toBe(
@@ -217,6 +279,51 @@ describe('App feedback links', () => {
         .get('.quest-management-actions [aria-label="Permanently delete Quest"]')
         .attributes('aria-label'),
     ).toBe('Permanently delete Quest')
+  })
+
+  it('limits view mode to everyday actions while edit mode unlocks quest management', async () => {
+    saveQuests(window.localStorage, [
+      makeQuest({
+        id: 'quest-1',
+        title: 'Quest',
+        status: 'planned',
+        checklist: [{ id: 'item-1', title: 'First step', completed: false }],
+      }),
+    ])
+    const wrapper = mount(App)
+    await wrapper.get('#status-toggle-planned').trigger('click')
+    const card = wrapper.get('.quest-card')
+
+    expect(wrapper.get('[aria-label="Enter edit mode"]').attributes('aria-pressed')).toBe('false')
+    expect(wrapper.get('.section-heading-actions .button-primary').text()).toBe('+ New quest')
+    expect(card.find('[aria-label="Edit Quest"]').exists()).toBe(false)
+    expect(card.find('[aria-label="Move Quest up"]').exists()).toBe(false)
+    expect(card.find('[aria-label="Permanently delete Quest"]').exists()).toBe(false)
+    expect(card.attributes('draggable')).toBeUndefined()
+    expect(card.get('.quest-card-title').attributes('draggable')).toBe('false')
+    expect(card.text()).toContain('Activate')
+    expect(card.text()).toContain('Mark complete')
+    expect(card.get('.completion-button').text().trim()).toBe('Mark complete')
+    expect(card.get('.completion-button svg').attributes('aria-hidden')).toBe('true')
+    expect(card.text()).toContain('Archive')
+    expect(card.text()).toContain('Notes')
+    expect(card.find('.quick-progress').exists()).toBe(false)
+
+    await card.get('input[type="checkbox"]').setValue(true)
+    expect(card.get('.checklist label').classes()).toContain('is-completed')
+    expect(
+      JSON.parse(window.localStorage.getItem('goal-quest:data') ?? '{}').quests[0].checklist[0]
+        .completed,
+    ).toBe(true)
+
+    await wrapper.get('[aria-label="Enter edit mode"]').trigger('click')
+
+    expect(wrapper.get('[aria-label="Exit edit mode"]').attributes('aria-pressed')).toBe('true')
+    expect(card.find('[aria-label="Edit Quest"]').exists()).toBe(true)
+    expect(card.get('.edit-quest-button').text().trim()).toBe('Edit')
+    expect(card.find('[aria-label="Move Quest up"]').exists()).toBe(true)
+    expect(card.find('[aria-label="Permanently delete Quest"]').exists()).toBe(true)
+    expect(card.get('.quest-card-title').attributes('draggable')).toBe('true')
   })
 
   it('shows active quests by default and groups the available statuses', () => {
@@ -313,6 +420,7 @@ describe('App feedback links', () => {
     ])
     const wrapper = mount(App)
     await wrapper.get('#status-toggle-planned').trigger('click')
+    await wrapper.get('[aria-label="Enter edit mode"]').trigger('click')
 
     const plannedCard = wrapper
       .findAll('article')
@@ -329,7 +437,7 @@ describe('App feedback links', () => {
     }
     const dragStart = new Event('dragstart', { bubbles: true, cancelable: true })
     Object.defineProperty(dragStart, 'dataTransfer', { value: dataTransfer })
-    plannedCard.element.dispatchEvent(dragStart)
+    plannedCard.get('.quest-card-title').element.dispatchEvent(dragStart)
 
     const dragOverCard = new Event('dragover', { bubbles: true, cancelable: true })
     Object.defineProperty(dragOverCard, 'clientY', { value: 0 })
@@ -372,6 +480,7 @@ describe('App feedback links', () => {
     ])
     const wrapper = mount(App, { attachTo: document.body })
 
+    await wrapper.get('[aria-label="Enter edit mode"]').trigger('click')
     await wrapper.get('[aria-label="Permanently delete Parent"]').trigger('click')
     await nextTick()
     const dialog = wrapper.get('[role="dialog"]')
@@ -402,6 +511,7 @@ describe('App feedback links', () => {
     const wrapper = mount(App)
     await wrapper.get('#status-toggle-planned').trigger('click')
 
+    await wrapper.get('[aria-label="Enter edit mode"]').trigger('click')
     await wrapper.get('[aria-label="Permanently delete Parent"]').trigger('click')
     const dialog = wrapper.get('[role="dialog"]')
     await dialog.get('input[value="cascade"]').setValue()

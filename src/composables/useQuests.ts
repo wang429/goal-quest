@@ -123,6 +123,7 @@ export function useQuests() {
     const notes = input.notes?.trim()
     const hasChildren = quests.value.some((candidate) => candidate.parentId === questId)
     if (
+      quest.status !== 'completed' &&
       checklistTitles.length === 0 &&
       !hasChildren &&
       input.manualProgress !== undefined &&
@@ -140,11 +141,14 @@ export function useQuests() {
       items.push(item)
       reusableItems.set(item.title, items)
     }
-    const checklist = checklistTitles.map((title) => {
-      const matchingItems = reusableItems.get(title)
-      const matchingItem = matchingItems?.shift()
-      return matchingItem ?? { id: crypto.randomUUID(), title, completed: false }
-    })
+    const checklist =
+      quest.status === 'completed'
+        ? quest.checklist
+        : checklistTitles.map((title) => {
+            const matchingItems = reusableItems.get(title)
+            const matchingItem = matchingItems?.shift()
+            return matchingItem ?? { id: crypto.randomUUID(), title, completed: false }
+          })
 
     const updatedQuest: Quest = {
       ...quest,
@@ -162,7 +166,10 @@ export function useQuests() {
     if (input.description !== undefined && !description) delete updatedQuest.description
     if (input.notes !== undefined && !notes) delete updatedQuest.notes
     if (!input.dueDate) delete updatedQuest.dueDate
-    if (checklist.length > 0) {
+    if (quest.status === 'completed') {
+      if (quest.manualProgress === undefined) delete updatedQuest.manualProgress
+      else updatedQuest.manualProgress = quest.manualProgress
+    } else if (checklist.length > 0) {
       delete updatedQuest.manualProgress
     } else if (hasChildren) {
       if (quest.manualProgress === undefined) delete updatedQuest.manualProgress
@@ -299,6 +306,13 @@ export function useQuests() {
   }
 
   function toggleChecklistItem(questId: string, itemId: string): boolean {
+    const quest = quests.value.find((candidate) => candidate.id === questId)
+    if (!quest) return false
+    if (quest.status === 'completed') {
+      error.value = 'Reopen this quest before updating its checklist or progress.'
+      return false
+    }
+
     return persist(
       quests.value.map((quest) =>
         quest.id === questId
@@ -317,6 +331,10 @@ export function useQuests() {
   function setManualProgress(questId: string, percentage: number | undefined): boolean {
     const quest = quests.value.find((candidate) => candidate.id === questId)
     if (!quest) return false
+    if (quest.status === 'completed') {
+      error.value = 'Reopen this quest before updating its checklist or progress.'
+      return false
+    }
     if (
       quest.checklist.length > 0 ||
       quests.value.some((candidate) => candidate.parentId === questId)

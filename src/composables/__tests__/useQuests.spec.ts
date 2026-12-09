@@ -196,6 +196,57 @@ describe('useQuests', () => {
     expect(useQuests().quests.value).toEqual(store.quests.value)
   })
 
+  it('prevents checklist and progress changes on completed quests', () => {
+    const checklistQuest = makeQuest({
+      id: 'completed-checklist',
+      status: 'completed',
+      checklist: [{ id: 'item-1', title: 'First step', completed: false }],
+    })
+    const progressQuest = makeQuest({
+      id: 'completed-progress',
+      status: 'completed',
+      manualProgress: 35,
+    })
+    browserStorage.setItem(
+      'goal-quest:data',
+      JSON.stringify({ version: 1, quests: [checklistQuest, progressQuest] }),
+    )
+    const store = useQuests()
+
+    expect(store.toggleChecklistItem('completed-checklist', 'item-1')).toBe(false)
+    expect(store.setManualProgress('completed-progress', 80)).toBe(false)
+    expect(store.error.value).toBe('Reopen this quest before updating its checklist or progress.')
+
+    expect(
+      store.updateQuest('completed-checklist', {
+        title: 'Checklist quest',
+        type: 'side',
+        size: 'small',
+        parentId: null,
+        prerequisiteIds: [],
+        checklistTitles: ['Changed step'],
+      }),
+    ).toBe(true)
+    expect(
+      store.updateQuest('completed-progress', {
+        title: 'Progress quest',
+        type: 'side',
+        size: 'small',
+        parentId: null,
+        prerequisiteIds: [],
+        checklistTitles: [],
+        manualProgress: 80,
+      }),
+    ).toBe(true)
+
+    expect(
+      store.quests.value.find((quest) => quest.id === 'completed-checklist')?.checklist,
+    ).toEqual(checklistQuest.checklist)
+    expect(
+      store.quests.value.find((quest) => quest.id === 'completed-progress')?.manualProgress,
+    ).toBe(35)
+  })
+
   it('updates notes separately without changing other quest fields', () => {
     const originalQuest = makeQuest({
       id: 'quest-1',

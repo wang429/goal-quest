@@ -32,6 +32,7 @@ const {
   setQuestStatus,
   moveQuest,
   toggleChecklistItem,
+  setManualProgress,
 } = useQuests()
 
 const appVersion = __APP_VERSION__
@@ -83,6 +84,7 @@ const typeFilters = ref<QuestType[]>([...typeOptions])
 const searchFilter = ref('')
 const isTypeFilterMenuOpen = ref(false)
 const typeFilterMenu = ref<HTMLDivElement | null>(null)
+const isEditMode = ref(false)
 const sortOrder = ref<'manual' | 'title' | 'due-date' | 'created-newest' | 'created-oldest'>(
   'manual',
 )
@@ -103,6 +105,9 @@ const checklistTitles = computed(() =>
     .split(/\r?\n/)
     .map((title) => title.trim())
     .filter(Boolean),
+)
+const editingCompletedQuest = computed(
+  () => quests.value.find((quest) => quest.id === editingQuestId.value)?.status === 'completed',
 )
 const typeFilterSummary = computed(() => {
   if (typeFilters.value.length === 0) return 'None selected'
@@ -323,6 +328,7 @@ function canMoveQuest(quest: Quest, direction: 'up' | 'down'): boolean {
 }
 
 function reorderQuest(quest: Quest, direction: 'up' | 'down'): void {
+  if (!isEditMode.value) return
   const siblings = siblingQuests(quest)
   const index = siblings.findIndex((candidate) => candidate.id === quest.id)
   const targetIndex = index + (direction === 'up' ? -1 : 1)
@@ -334,7 +340,7 @@ function reorderQuest(quest: Quest, direction: 'up' | 'down'): void {
 }
 
 function startQuestDrag(quest: Quest, event: DragEvent): void {
-  if (sortOrder.value !== 'manual') {
+  if (!isEditMode.value || sortOrder.value !== 'manual') {
     event.preventDefault()
     return
   }
@@ -347,6 +353,7 @@ function startQuestDrag(quest: Quest, event: DragEvent): void {
 }
 
 function draggedQuest(event: DragEvent): Quest | undefined {
+  if (!isEditMode.value) return undefined
   const questId = draggedQuestId.value || event.dataTransfer?.getData('text/plain')
   return questId ? quests.value.find((quest) => quest.id === questId) : undefined
 }
@@ -464,6 +471,7 @@ function openCreateDialog(event: MouseEvent): void {
 }
 
 function openEditDialog(quest: Quest, event: MouseEvent): void {
+  if (!isEditMode.value) return
   if (event.currentTarget instanceof HTMLButtonElement) {
     questDialogTrigger.value = event.currentTarget
   }
@@ -583,6 +591,7 @@ function descendantCount(questId: string): number {
 }
 
 function openDeleteDialog(quest: Quest, event: MouseEvent): void {
+  if (!isEditMode.value) return
   if (event.currentTarget instanceof HTMLButtonElement) {
     deleteTrigger.value = event.currentTarget
   }
@@ -649,6 +658,7 @@ function activationMessage(quest: Quest): string | null {
 
 function progressLabels(questId: string): string[] {
   return (getQuestProgress(questId, quests.value) ?? [])
+    .filter((progress) => progress.kind !== 'manual')
     .map(progressText)
     .filter((label): label is string => label !== null)
 }
@@ -668,6 +678,49 @@ function progressText(progress: QuestProgress): string | null {
 
 function hasChildren(questId: string): boolean {
   return quests.value.some((quest) => quest.parentId === questId)
+}
+
+function canUpdateManualProgress(quest: Quest): boolean {
+  return quest.checklist.length === 0 && !hasChildren(quest.id)
+}
+
+function updateManualProgress(quest: Quest, event: Event): void {
+  if (!(event.currentTarget instanceof HTMLInputElement)) return
+  const input = event.currentTarget
+  if (!input.value) return
+  input.setCustomValidity('')
+  if (!input.validity.valid) {
+    input.reportValidity()
+    return
+  }
+  const percentage = Number(input.value)
+  if (!Number.isInteger(percentage) || percentage < 0 || percentage > 100) {
+    input.setCustomValidity('Enter a whole number from 0 to 100.')
+    input.reportValidity()
+    return
+  }
+  setManualProgress(quest.id, percentage)
+}
+
+function finishManualProgressInput(quest: Quest, event: Event): void {
+  if (!(event.currentTarget instanceof HTMLInputElement)) return
+  const input = event.currentTarget
+  const percentage = Number(input.value)
+  if (
+    !input.value ||
+    !input.validity.valid ||
+    !Number.isInteger(percentage) ||
+    percentage < 0 ||
+    percentage > 100
+  ) {
+    input.value = String(quest.manualProgress ?? 0)
+  }
+  input.setCustomValidity('')
+}
+
+function toggleEditMode(): void {
+  isEditMode.value = !isEditMode.value
+  if (!isEditMode.value) clearDragState()
 }
 
 function parentTitle(quest: Quest): string {
@@ -749,6 +802,16 @@ function displayStatus(status: Quest['status']): string {
               >
                 + New quest
               </button>
+              <button
+                class="button button-secondary"
+                type="button"
+                :aria-label="isEditMode ? 'Exit edit mode' : 'Enter edit mode'"
+                :aria-pressed="isEditMode"
+                :disabled="!isReady || editingQuestId !== null"
+                @click="toggleEditMode"
+              >
+                {{ isEditMode ? 'Done' : 'Edit mode' }}
+              </button>
             </div>
           </div>
 
@@ -808,9 +871,9 @@ function displayStatus(status: Quest['status']): string {
               </select>
             </label>
           </div>
-          <p v-if="sortOrder === 'manual'" class="quest-order-help">
-            Drag quests to reorder them or drop them into another status group. Keyboard users can
-            use the move up and down buttons.
+          <p v-if="isEditMode && sortOrder === 'manual'" class="quest-order-help">
+            Drag quest titles to reorder them or drop them into another status group. Keyboard users
+            can use the move up and down buttons.
           </p>
 
           <div v-if="!isReady" class="empty-state">
@@ -886,14 +949,16 @@ function displayStatus(status: Quest['status']): string {
                     },
                   ]"
                   :style="{ marginInlineStart: `${Math.min(depth, 4) * 1.1}rem` }"
-                  :draggable="isReady && sortOrder === 'manual'"
-                  @dragstart="startQuestDrag(quest, $event)"
-                  @dragend="clearDragState"
                   @dragover.prevent.stop="hoverQuestCard(quest, $event)"
                   @drop.prevent.stop="dropQuestOnCard(quest, $event)"
                 >
                   <div class="quest-card-heading">
-                    <div class="quest-card-title">
+                    <div
+                      class="quest-card-title"
+                      :draggable="isEditMode && isReady && sortOrder === 'manual'"
+                      @dragstart="startQuestDrag(quest, $event)"
+                      @dragend="clearDragState"
+                    >
                       <div class="quest-labels">
                         <span class="type-label">{{ displayType(quest.type) }}</span>
                         <span class="size-label">{{
@@ -909,7 +974,8 @@ function displayStatus(status: Quest['status']): string {
                     <div class="quest-card-tools">
                       <div class="quest-card-quick-actions">
                         <button
-                          class="button button-secondary icon-button"
+                          v-if="isEditMode"
+                          class="button button-secondary edit-quest-button"
                           type="button"
                           :aria-label="`Edit ${quest.title}`"
                           title="Edit quest"
@@ -928,20 +994,31 @@ function displayStatus(status: Quest['status']): string {
                             <path d="M12 20h9" />
                             <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z" />
                           </svg>
+                          <span>Edit</span>
                         </button>
                         <button
-                          class="button button-quiet notes-button"
+                          class="button button-secondary notes-button"
                           type="button"
-                          :aria-label="
-                            quest.notes
-                              ? `Edit notes for ${quest.title}`
-                              : `Add notes for ${quest.title}`
-                          "
-                          :title="quest.notes ? 'Edit notes' : 'Add note'"
+                          :aria-label="`Notes for ${quest.title}`"
+                          title="Notes"
                           :disabled="!isReady || editingQuestId !== null"
                           @click="openNotesDialog(quest, $event)"
                         >
-                          {{ quest.notes ? 'Notes' : 'Add note' }}
+                          <svg
+                            aria-hidden="true"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                            stroke-width="1.7"
+                          >
+                            <path
+                              d="M7 4.5h12a1 1 0 0 1 1 1v14H7a2 2 0 0 1-2-2v-11a2 2 0 0 1 2-2Z"
+                            />
+                            <path d="M8 9h8M8 13h8M8 17h5M5 8h1m-1 4h1m-1 4h1" />
+                          </svg>
+                          <span>Notes</span>
                         </button>
                       </div>
                       <time v-if="quest.dueDate" class="due-date" :datetime="quest.dueDate">
@@ -967,13 +1044,50 @@ function displayStatus(status: Quest['status']): string {
                     </span>
                   </div>
 
+                  <div v-if="canUpdateManualProgress(quest)" class="quick-progress">
+                    <label :for="`manual-progress-${quest.id}`">Progress</label>
+                    <input
+                      :id="`manual-progress-${quest.id}`"
+                      class="quick-progress-slider"
+                      type="range"
+                      min="0"
+                      max="100"
+                      step="1"
+                      :value="quest.manualProgress ?? 0"
+                      :aria-label="`Progress for ${quest.title}`"
+                      :disabled="
+                        quest.status === 'archived' || quest.status === 'completed' || !isReady
+                      "
+                      @input="updateManualProgress(quest, $event)"
+                    />
+                    <div class="quick-progress-number">
+                      <input
+                        :id="`manual-progress-number-${quest.id}`"
+                        type="text"
+                        inputmode="numeric"
+                        pattern="[0-9]{1,3}"
+                        maxlength="3"
+                        :value="quest.manualProgress ?? 0"
+                        :aria-label="`Progress percentage for ${quest.title}`"
+                        :disabled="
+                          quest.status === 'archived' || quest.status === 'completed' || !isReady
+                        "
+                        @input="updateManualProgress(quest, $event)"
+                        @change="finishManualProgressInput(quest, $event)"
+                      />
+                      <span aria-hidden="true">%</span>
+                    </div>
+                  </div>
+
                   <ul v-if="quest.checklist.length" class="checklist">
                     <li v-for="item in quest.checklist" :key="item.id">
-                      <label>
+                      <label :class="{ 'is-completed': item.completed }">
                         <input
                           type="checkbox"
                           :checked="item.completed"
-                          :disabled="quest.status === 'archived' || !isReady"
+                          :disabled="
+                            quest.status === 'archived' || quest.status === 'completed' || !isReady
+                          "
                           @change="toggleChecklistItem(quest.id, item.id)"
                         />
                         <span :class="{ 'is-checked': item.completed }">{{ item.title }}</span>
@@ -1007,12 +1121,17 @@ function displayStatus(status: Quest['status']): string {
                       </button>
                       <button
                         v-if="quest.status === 'active' || quest.status === 'planned'"
-                        class="button button-secondary"
+                        class="button completion-button"
                         type="button"
                         :disabled="!isReady"
                         @click="setQuestStatus(quest.id, 'completed')"
                       >
-                        Mark complete
+                        <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor">
+                          <path
+                            d="m12 2.5 2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3.1-5.8 3.1 1.1-6.5-4.7-4.6 6.5-.9L12 2.5Z"
+                          />
+                        </svg>
+                        <span>Mark complete</span>
                       </button>
                       <button
                         v-if="quest.status === 'completed'"
@@ -1025,7 +1144,7 @@ function displayStatus(status: Quest['status']): string {
                       </button>
                     </div>
                     <div class="quest-management-actions">
-                      <template v-if="sortOrder === 'manual'">
+                      <template v-if="isEditMode && sortOrder === 'manual'">
                         <button
                           class="button button-quiet reorder-button"
                           type="button"
@@ -1066,6 +1185,7 @@ function displayStatus(status: Quest['status']): string {
                         Restore
                       </button>
                       <button
+                        v-if="isEditMode"
                         class="button button-danger"
                         type="button"
                         :aria-label="`Permanently delete ${quest.title}`"
@@ -1190,8 +1310,11 @@ function displayStatus(status: Quest['status']): string {
           v-model="form.checklistText"
           rows="3"
           placeholder="Break the quest into achievable steps"
-          :disabled="!isReady"
+          :disabled="!isReady || editingCompletedQuest"
         />
+        <p v-if="editingCompletedQuest" class="field-help">
+          Reopen this quest to change its checklist or progress.
+        </p>
 
         <label for="quest-notes">Notes <span class="optional">(optional)</span></label>
         <textarea
@@ -1216,7 +1339,7 @@ function displayStatus(status: Quest['status']): string {
             max="100"
             step="1"
             placeholder="0"
-            :disabled="!isReady"
+            :disabled="!isReady || editingCompletedQuest"
           />
         </template>
 

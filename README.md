@@ -6,13 +6,13 @@ Goal Quest is a personal, local-first goals tracker. Organize goals as Main, Maj
 
 - Create quests with a type, size, optional parent, due date, prerequisites, description, notes, and checklist.
 - Show a short description preview on each card; edit notes either in the create/edit dialog or in the focused Notes dialog on each card.
-- Edit quest details, including their checklist and progress, without changing their status.
+- Use Edit mode to change quest details, reorder, and delete quests. Create quests and update status, progress, checklists, and notes outside Edit mode. Completed quests lock their progress and checklist until reopened.
 - Show active quest capacity alongside the completed quest count.
 - Activate up to 15 quests at once, with a limit of 1 active Main Quest and 3 active Major Quests.
 - Mark quests complete explicitly, pause them, or archive and restore them.
 - Permanently delete quests in any status, choosing to promote their subquests or delete the entire nested group. Prerequisite links to deleted quests are removed.
 - View quests grouped by status, with Active expanded by default. Expand or collapse each status group, filter quest types, search by title, and sort within each group.
-- Reorder quests with drag-and-drop or move buttons. Drop a quest in another status group to change its status; activation limits and prerequisites still apply. Manual ordering is saved with the local quest data.
+- In Edit mode, reorder quests with drag-and-drop or move buttons. Drop a quest in another status group to change its status; activation limits and prerequisites still apply. Manual ordering is saved with the local quest data.
 - Track checklist and direct-subquest completion separately, or set manual progress while editing a quest without either.
 - Save quest data in this browser using `localStorage`.
 

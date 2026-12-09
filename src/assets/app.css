@@ -602,7 +602,8 @@
 }
 
 .quest-card.is-completed {
-  background: #f1f5f1;
+  border-color: #e2c46d;
+  background: #fff3d4;
 }
 
 .quest-card.is-archived {
@@ -649,9 +650,18 @@
 }
 
 .notes-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
   min-height: 2.2rem;
   padding-inline: 0.55rem;
   white-space: nowrap;
+}
+
+.notes-button svg {
+  width: 0.95rem;
+  height: 0.95rem;
+  flex: 0 0 auto;
 }
 
 .quest-card h3 {
@@ -743,6 +753,58 @@
   font-weight: 600;
 }
 
+.quick-progress {
+  display: grid;
+  grid-template-columns: auto minmax(7rem, 11rem) auto;
+  align-items: center;
+  gap: 0.3rem;
+  width: fit-content;
+  max-width: 100%;
+  margin-top: 0.7rem;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.quick-progress .quick-progress-slider {
+  width: 100%;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.quick-progress-number {
+  display: flex;
+  align-items: center;
+  gap: 0.2rem;
+  color: var(--ink);
+}
+
+.quick-progress-number input {
+  width: 2.4rem;
+  min-height: 1.8rem;
+  padding: 0.15rem 0.3rem;
+  border: 1px solid #b9cbbd;
+  border-radius: 0.4rem;
+  color: var(--ink);
+  background: #f5f9f5;
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 650;
+  appearance: textfield;
+  text-align: right;
+}
+
+.quick-progress-number input:focus-visible {
+  border-color: var(--accent);
+  outline: 2px solid rgb(73 107 88 / 25%);
+  outline-offset: 1px;
+}
+
+.quick-progress-number input::-webkit-inner-spin-button,
+.quick-progress-number input::-webkit-outer-spin-button {
+  margin: 0;
+  -webkit-appearance: none;
+}
+
 .checklist {
   display: grid;
   gap: 0.4rem;
@@ -755,8 +817,22 @@
   display: flex;
   align-items: start;
   gap: 0.55rem;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid #e1e8e1;
+  border-radius: 0.5rem;
+  background: #fbfcfa;
   font-size: 0.88rem;
   cursor: pointer;
+}
+
+.checklist label.is-completed {
+  border-color: #cbd9cd;
+  background: #eff5f0;
+}
+
+.checklist label:focus-within {
+  outline: 2px solid rgb(73 107 88 / 25%);
+  outline-offset: 1px;
 }
 
 .checklist input {
@@ -808,11 +884,11 @@
   padding-inline: 0.4rem;
 }
 
-.quest-card[draggable='true'] {
+.quest-card-title[draggable='true'] {
   cursor: grab;
 }
 
-.quest-card[draggable='true']:active {
+.quest-card-title[draggable='true']:active {
   cursor: grabbing;
 }
 
@@ -827,16 +903,19 @@
   cursor: pointer;
 }
 
-.icon-button {
-  display: grid;
-  width: 2.2rem;
-  min-width: 2.2rem;
-  height: 2.2rem;
-  place-items: center;
-  padding: 0;
+.button > span {
+  font-weight: inherit;
 }
 
-.icon-button svg {
+.edit-quest-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding-inline: 0.65rem;
+  white-space: nowrap;
+}
+
+.edit-quest-button svg {
   width: 1rem;
   height: 1rem;
 }
@@ -855,10 +934,46 @@
   background: #385542;
 }
 
+.completion-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  border-color: #c49a3f;
+  color: #5d4516;
+  background: #f0cd62;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 75%),
+    0 2px 6px rgb(129 94 27 / 22%);
+}
+
+.completion-button:hover:not(:disabled) {
+  border-color: #ab7d27;
+  background: #eac04b;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 80%),
+    0 3px 8px rgb(129 94 27 / 28%);
+}
+
+.completion-button svg {
+  width: 0.95rem;
+  height: 0.95rem;
+}
+
 .button-secondary {
   border-color: #d5dcd7;
   color: #3f4d44;
   background: #fff;
+}
+
+.button-secondary.notes-button {
+  border-color: #b9cbbd;
+  color: #2f5740;
+  background: #edf4ee;
+}
+
+.button-secondary.notes-button:hover:not(:disabled) {
+  border-color: #91aa97;
+  background: #e1eee3;
 }
 
 .button-quiet {
