@@ -8,7 +8,12 @@ import {
   type QuestType,
   type QuestStatus,
 } from '../domain/quest'
-import { getBrowserStorage, loadQuests, QuestStorageError, saveQuests } from '../services/questStorage'
+import {
+  getBrowserStorage,
+  loadQuests,
+  QuestStorageError,
+  saveQuests,
+} from '../services/questStorage'
 
 export interface NewQuest {
   title: string
@@ -22,6 +27,7 @@ export interface NewQuest {
 }
 
 export type DeleteStrategy = 'promote' | 'cascade'
+export type QuestMovePosition = 'before' | 'after'
 
 export function useQuests() {
   const quests = ref<Quest[]>([])
@@ -203,13 +209,7 @@ export function useQuests() {
     const quest = quests.value.find((candidate) => candidate.id === questId)
     if (!quest) return false
 
-    if (status === 'active') {
-      const availability = getActivationAvailability(questId, quests.value)
-      if (!availability.canActivate) {
-        error.value = activationError(availability.reason)
-        return false
-      }
-    }
+    if (status === 'active' && !canActivateQuest(questId)) return false
 
     return persist(
       quests.value.map((candidate) =>
@@ -218,6 +218,54 @@ export function useQuests() {
           : candidate,
       ),
     )
+  }
+
+  function moveQuest(
+    questId: string,
+    status: QuestStatus,
+    targetQuestId?: string,
+    position: QuestMovePosition = 'before',
+  ): boolean {
+    if (!isReady.value) return false
+    const quest = quests.value.find((candidate) => candidate.id === questId)
+    if (!quest || targetQuestId === questId) return false
+    if (quest.status !== status && status === 'active' && !canActivateQuest(questId)) return false
+
+    const movedQuest =
+      quest.status === status ? quest : { ...quest, status, updatedAt: new Date().toISOString() }
+    const nextQuests = quests.value.filter((candidate) => candidate.id !== questId)
+    const target = targetQuestId
+      ? nextQuests.find((candidate) => candidate.id === targetQuestId)
+      : undefined
+    if (targetQuestId && !target) return false
+    if (quest.status === status && target && target.parentId !== quest.parentId) return false
+    if (target && target.status !== status) return false
+
+    let insertAt = -1
+    if (target?.parentId === quest.parentId) {
+      const targetIndex = nextQuests.indexOf(target)
+      insertAt = targetIndex + (position === 'after' ? 1 : 0)
+    } else {
+      for (let index = 0; index < nextQuests.length; index += 1) {
+        const candidate = nextQuests[index]
+        if (candidate?.status === status && candidate.parentId === quest.parentId) {
+          insertAt = index + 1
+        }
+      }
+    }
+
+    if (insertAt < 0) insertAt = nextQuests.length
+    nextQuests.splice(insertAt, 0, movedQuest)
+    return persist(nextQuests)
+  }
+
+  function canActivateQuest(questId: string): boolean {
+    const availability = getActivationAvailability(questId, quests.value)
+    if (!availability.canActivate) {
+      error.value = activationError(availability.reason)
+      return false
+    }
+    return true
   }
 
   function toggleChecklistItem(questId: string, itemId: string): boolean {
@@ -239,7 +287,10 @@ export function useQuests() {
   function setManualProgress(questId: string, percentage: number | undefined): boolean {
     const quest = quests.value.find((candidate) => candidate.id === questId)
     if (!quest) return false
-    if (quest.checklist.length > 0 || quests.value.some((candidate) => candidate.parentId === questId)) {
+    if (
+      quest.checklist.length > 0 ||
+      quests.value.some((candidate) => candidate.parentId === questId)
+    ) {
       error.value = 'Manual progress is only available when a quest has no checklist or subquests.'
       return false
     }
@@ -258,7 +309,9 @@ export function useQuests() {
       updatedQuest.manualProgress = percentage
     }
 
-    return persist(quests.value.map((candidate) => (candidate.id === questId ? updatedQuest : candidate)))
+    return persist(
+      quests.value.map((candidate) => (candidate.id === questId ? updatedQuest : candidate)),
+    )
   }
 
   return {
@@ -269,6 +322,7 @@ export function useQuests() {
     updateQuest,
     deleteQuest,
     setQuestStatus,
+    moveQuest,
     toggleChecklistItem,
     setManualProgress,
   }

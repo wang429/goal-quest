@@ -25,12 +25,9 @@ describe('useQuests', () => {
   beforeEach(() => {
     browserStorage = new MemoryStorage()
     Object.defineProperty(window, 'localStorage', { value: browserStorage, configurable: true })
-    vi.stubGlobal(
-      'crypto',
-      {
-        randomUUID: vi.fn().mockReturnValueOnce('quest-1').mockReturnValueOnce('item-1'),
-      },
-    )
+    vi.stubGlobal('crypto', {
+      randomUUID: vi.fn().mockReturnValueOnce('quest-1').mockReturnValueOnce('item-1'),
+    })
   })
 
   it('creates and persists quests with checklist items', () => {
@@ -87,19 +84,64 @@ describe('useQuests', () => {
     ])
   })
 
+  it('reorders quests within a status and persists the new order', () => {
+    const quests = [
+      makeQuest({ id: 'first', title: 'First', status: 'active' }),
+      makeQuest({ id: 'second', title: 'Second', status: 'active' }),
+      makeQuest({ id: 'third', title: 'Third', status: 'active' }),
+    ]
+    browserStorage.setItem('goal-quest:data', JSON.stringify({ version: 1, quests }))
+    const store = useQuests()
+
+    expect(store.moveQuest('third', 'active', 'first', 'before')).toBe(true)
+    expect(store.quests.value.map((quest) => quest.id)).toEqual(['third', 'first', 'second'])
+    expect(useQuests().quests.value.map((quest) => quest.id)).toEqual(['third', 'first', 'second'])
+  })
+
+  it('changes status and order together when moving into a status group', () => {
+    const quests = [
+      makeQuest({ id: 'planned', title: 'Planned' }),
+      makeQuest({ id: 'active', title: 'Active', status: 'active' }),
+    ]
+    browserStorage.setItem('goal-quest:data', JSON.stringify({ version: 1, quests }))
+    const store = useQuests()
+
+    expect(store.moveQuest('planned', 'active', 'active', 'before')).toBe(true)
+    expect(store.quests.value.map((quest) => [quest.id, quest.status])).toEqual([
+      ['planned', 'active'],
+      ['active', 'active'],
+    ])
+    expect(useQuests().quests.value).toEqual(store.quests.value)
+  })
+
+  it('rejects a drag into active when activation requirements are not met', () => {
+    const quests = [
+      makeQuest({ id: 'active-main', type: 'main', status: 'active' }),
+      makeQuest({ id: 'planned-main', type: 'main' }),
+    ]
+    browserStorage.setItem('goal-quest:data', JSON.stringify({ version: 1, quests }))
+    const store = useQuests()
+
+    expect(store.moveQuest('planned-main', 'active')).toBe(false)
+    expect(store.quests.value.find((quest) => quest.id === 'planned-main')?.status).toBe('planned')
+    expect(store.error.value).toBe('Only one Main Quest can be active at a time.')
+  })
+
   it('does not overwrite malformed saved data or allow edits when loading fails', () => {
     browserStorage.setItem('goal-quest:data', '{')
     const store = useQuests()
 
     expect(store.isReady.value).toBe(false)
-    expect(store.createQuest({
-      title: 'Keep my data',
-      type: 'side',
-      size: 'small',
-      parentId: null,
-      prerequisiteIds: [],
-      checklistTitles: [],
-    })).toBe(false)
+    expect(
+      store.createQuest({
+        title: 'Keep my data',
+        type: 'side',
+        size: 'small',
+        parentId: null,
+        prerequisiteIds: [],
+        checklistTitles: [],
+      }),
+    ).toBe(false)
     expect(browserStorage.getItem('goal-quest:data')).toBe('{')
   })
 
@@ -119,15 +161,17 @@ describe('useQuests', () => {
     )
     const store = useQuests()
 
-    expect(store.updateQuest('quest-1', {
-      title: 'Read more',
-      type: 'main',
-      size: 'large',
-      parentId: null,
-      prerequisiteIds: [],
-      dueDate: '2026-02-01',
-      checklistTitles: ['Choose a book'],
-    })).toBe(true)
+    expect(
+      store.updateQuest('quest-1', {
+        title: 'Read more',
+        type: 'main',
+        size: 'large',
+        parentId: null,
+        prerequisiteIds: [],
+        dueDate: '2026-02-01',
+        checklistTitles: ['Choose a book'],
+      }),
+    ).toBe(true)
 
     expect(store.quests.value[0]).toMatchObject({
       id: 'quest-1',
@@ -150,14 +194,16 @@ describe('useQuests', () => {
     )
     const store = useQuests()
 
-    expect(store.updateQuest('quest-1', {
-      title: '   ',
-      type: 'side',
-      size: 'small',
-      parentId: null,
-      prerequisiteIds: [],
-      checklistTitles: [],
-    })).toBe(false)
+    expect(
+      store.updateQuest('quest-1', {
+        title: '   ',
+        type: 'side',
+        size: 'small',
+        parentId: null,
+        prerequisiteIds: [],
+        checklistTitles: [],
+      }),
+    ).toBe(false)
     expect(store.quests.value[0]?.title).toBe('Keep this title')
     expect(store.error.value).toBe('Enter a quest title.')
   })
@@ -171,27 +217,31 @@ describe('useQuests', () => {
     browserStorage.setItem('goal-quest:data', JSON.stringify({ version: 1, quests }))
     const store = useQuests()
 
-    expect(store.updateQuest('edited', {
-      title: 'Edited',
-      type: 'side',
-      size: 'small',
-      parentId: 'parent',
-      prerequisiteIds: ['prerequisite'],
-      checklistTitles: [],
-    })).toBe(true)
+    expect(
+      store.updateQuest('edited', {
+        title: 'Edited',
+        type: 'side',
+        size: 'small',
+        parentId: 'parent',
+        prerequisiteIds: ['prerequisite'],
+        checklistTitles: [],
+      }),
+    ).toBe(true)
     expect(store.quests.value.find((quest) => quest.id === 'edited')).toMatchObject({
       parentId: 'parent',
       prerequisiteIds: ['prerequisite'],
     })
 
-    expect(store.updateQuest('parent', {
-      title: 'Parent',
-      type: 'side',
-      size: 'small',
-      parentId: 'edited',
-      prerequisiteIds: [],
-      checklistTitles: [],
-    })).toBe(false)
+    expect(
+      store.updateQuest('parent', {
+        title: 'Parent',
+        type: 'side',
+        size: 'small',
+        parentId: 'edited',
+        prerequisiteIds: [],
+        checklistTitles: [],
+      }),
+    ).toBe(false)
     expect(store.quests.value.find((quest) => quest.id === 'parent')?.parentId).toBeNull()
   })
 
@@ -206,24 +256,28 @@ describe('useQuests', () => {
     browserStorage.setItem('goal-quest:data', JSON.stringify({ version: 1, quests }))
     const store = useQuests()
 
-    expect(store.updateQuest('active-side', {
-      title: 'Quest',
-      type: 'main',
-      size: 'small',
-      parentId: null,
-      prerequisiteIds: [],
-      checklistTitles: [],
-    })).toBe(false)
+    expect(
+      store.updateQuest('active-side', {
+        title: 'Quest',
+        type: 'main',
+        size: 'small',
+        parentId: null,
+        prerequisiteIds: [],
+        checklistTitles: [],
+      }),
+    ).toBe(false)
     expect(store.error.value).toBe('Only one Main Quest can be active at a time.')
 
-    expect(store.updateQuest('active-side', {
-      title: 'Quest',
-      type: 'major',
-      size: 'small',
-      parentId: null,
-      prerequisiteIds: [],
-      checklistTitles: [],
-    })).toBe(false)
+    expect(
+      store.updateQuest('active-side', {
+        title: 'Quest',
+        type: 'major',
+        size: 'small',
+        parentId: null,
+        prerequisiteIds: [],
+        checklistTitles: [],
+      }),
+    ).toBe(false)
     expect(store.error.value).toBe('Only three Major Quests can be active at a time.')
     expect(store.quests.value.find((quest) => quest.id === 'active-side')?.type).toBe('side')
   })
@@ -251,7 +305,9 @@ describe('useQuests', () => {
       prerequisiteIds: [],
     })
     expect(store.quests.value.find((quest) => quest.id === 'grandchild')?.parentId).toBe('child')
-    expect(store.quests.value.find((quest) => quest.id === 'dependent')?.prerequisiteIds).toEqual([])
+    expect(store.quests.value.find((quest) => quest.id === 'dependent')?.prerequisiteIds).toEqual(
+      [],
+    )
     expect(useQuests().quests.value).toEqual(store.quests.value)
   })
 

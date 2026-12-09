@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import {
   getActivationAvailability,
   getDependencyConflicts,
@@ -7,9 +7,19 @@ import {
   type Quest,
   type QuestProgress,
   type QuestSize,
+  type QuestStatus,
   type QuestType,
 } from './domain/quest'
-import { useQuests, type DeleteStrategy, type NewQuest } from './composables/useQuests'
+import {
+  useQuests,
+  type DeleteStrategy,
+  type NewQuest,
+  type QuestMovePosition,
+} from './composables/useQuests'
+
+type DragHoverTarget =
+  | { kind: 'card'; questId: string; position: QuestMovePosition }
+  | { kind: 'status'; status: QuestStatus }
 
 const {
   quests,
@@ -19,6 +29,7 @@ const {
   updateQuest,
   deleteQuest,
   setQuestStatus,
+  moveQuest,
   toggleChecklistItem,
 } = useQuests()
 
@@ -55,12 +66,18 @@ const deleteTrigger = ref<HTMLButtonElement | null>(null)
 const deleteCancelButton = ref<HTMLButtonElement | null>(null)
 const deleteDialog = ref<HTMLElement | null>(null)
 const activeQuests = computed(() => quests.value.filter((quest) => quest.status === 'active'))
-const statusFilter = ref<'all' | Quest['status']>('all')
-const typeFilter = ref<'all' | QuestType>('all')
+const statusOptions: QuestStatus[] = ['active', 'planned', 'completed', 'archived']
+const typeOptions: QuestType[] = ['main', 'major', 'side']
+const expandedStatusGroups = ref<Set<QuestStatus>>(new Set(['active']))
+const typeFilters = ref<QuestType[]>([...typeOptions])
 const searchFilter = ref('')
-const sortOrder = ref<'status' | 'title' | 'due-date' | 'created-newest' | 'created-oldest'>(
-  'status',
+const isTypeFilterMenuOpen = ref(false)
+const typeFilterMenu = ref<HTMLDivElement | null>(null)
+const sortOrder = ref<'manual' | 'title' | 'due-date' | 'created-newest' | 'created-oldest'>(
+  'manual',
 )
+const draggedQuestId = ref<string | null>(null)
+const dragHoverTarget = ref<DragHoverTarget | null>(null)
 const deleteTargetQuest = computed(() =>
   quests.value.find((quest) => quest.id === deleteTargetQuestId.value),
 )
@@ -76,6 +93,12 @@ const checklistTitles = computed(() =>
     .map((title) => title.trim())
     .filter(Boolean),
 )
+const typeFilterSummary = computed(() => {
+  if (typeFilters.value.length === 0) return 'None selected'
+  if (typeFilters.value.length === typeOptions.length) return 'All types'
+  if (typeFilters.value.length === 1) return displayType(typeFilters.value[0]!)
+  return `${typeFilters.value.length} selected`
+})
 
 watch(deleteTargetQuestId, async (questId) => {
   if (!questId) return
@@ -91,69 +114,152 @@ watch(questDialogOpen, async (isOpen) => {
   questTitleInput.value?.focus()
 })
 
-const questRows = computed(() => {
-  const rows: { quest: Quest; depth: number }[] = []
-  const query = searchFilter.value.trim().toLocaleLowerCase()
-  const visibleQuests = quests.value.filter((quest) => {
-    if (statusFilter.value !== 'all' && quest.status !== statusFilter.value) return false
-    if (typeFilter.value !== 'all' && quest.type !== typeFilter.value) return false
-    return !query || quest.title.toLocaleLowerCase().includes(query)
-  })
-  const visibleIds = new Set(visibleQuests.map((quest) => quest.id))
-
-  function visibleParentId(quest: Quest): string | null {
-    if (!quest.parentId) return null
-    let parent = quests.value.find((candidate) => candidate.id === quest.parentId)
-    while (parent) {
-      if (visibleIds.has(parent.id)) return parent.id
-      parent = quests.value.find((candidate) => candidate.id === parent?.parentId)
-    }
-    return null
-  }
-
-  function compare(left: Quest, right: Quest): number {
-    switch (sortOrder.value) {
-      case 'title':
-        return left.title.localeCompare(right.title, undefined, { sensitivity: 'base' })
-      case 'due-date':
-        if (!left.dueDate && !right.dueDate) return left.title.localeCompare(right.title)
-        if (!left.dueDate) return 1
-        if (!right.dueDate) return -1
-        return left.dueDate.localeCompare(right.dueDate)
-      case 'created-newest':
-        return right.createdAt.localeCompare(left.createdAt)
-      case 'created-oldest':
-        return left.createdAt.localeCompare(right.createdAt)
-      case 'status':
-      default: {
-        const rank: Record<Quest['status'], number> = {
-          active: 0,
-          planned: 1,
-          completed: 2,
-          archived: 3,
-        }
-        const rankDifference = rank[left.status] - rank[right.status]
-        return rankDifference || right.createdAt.localeCompare(left.createdAt)
-      }
-    }
-  }
-
-  function appendChildren(parentId: string | null, depth: number): void {
-    const children = visibleQuests
-      .filter((quest) => visibleParentId(quest) === parentId)
-      .sort(compare)
-
-    for (const quest of children) {
-      rows.push({ quest, depth })
-      appendChildren(quest.id, depth + 1)
-    }
-  }
-
-  appendChildren(null, 0)
-  return rows
+onMounted(() => {
+  window.addEventListener('scroll', closeTypeFilterMenu, true)
+  window.addEventListener('resize', closeTypeFilterMenu)
+  window.addEventListener('keydown', closeTypeFilterMenuOnEscape, true)
+  window.addEventListener('pointerdown', closeTypeFilterMenuOnOutsideClick, true)
 })
 
+onBeforeUnmount(() => {
+  window.removeEventListener('scroll', closeTypeFilterMenu, true)
+  window.removeEventListener('resize', closeTypeFilterMenu)
+  window.removeEventListener('keydown', closeTypeFilterMenuOnEscape, true)
+  window.removeEventListener('pointerdown', closeTypeFilterMenuOnOutsideClick, true)
+})
+
+const questGroups = computed(() => {
+  const query = searchFilter.value.trim().toLocaleLowerCase()
+  const indexById = new Map(quests.value.map((quest, index) => [quest.id, index]))
+
+  return statusOptions.map((status) => {
+    const visibleQuests = quests.value.filter(
+      (quest) =>
+        quest.status === status &&
+        typeFilters.value.includes(quest.type) &&
+        (!query || quest.title.toLocaleLowerCase().includes(query)),
+    )
+    const visibleIds = new Set(visibleQuests.map((quest) => quest.id))
+    const rows: { quest: Quest; depth: number }[] = []
+
+    function visibleParentId(quest: Quest): string | null {
+      if (!quest.parentId) return null
+      let parent = quests.value.find((candidate) => candidate.id === quest.parentId)
+      while (parent) {
+        if (visibleIds.has(parent.id)) return parent.id
+        parent = quests.value.find((candidate) => candidate.id === parent?.parentId)
+      }
+      return null
+    }
+
+    function compare(left: Quest, right: Quest): number {
+      switch (sortOrder.value) {
+        case 'title':
+          return left.title.localeCompare(right.title, undefined, { sensitivity: 'base' })
+        case 'due-date':
+          if (!left.dueDate && !right.dueDate) return left.title.localeCompare(right.title)
+          if (!left.dueDate) return 1
+          if (!right.dueDate) return -1
+          return left.dueDate.localeCompare(right.dueDate)
+        case 'created-newest':
+          return right.createdAt.localeCompare(left.createdAt)
+        case 'created-oldest':
+          return left.createdAt.localeCompare(right.createdAt)
+        case 'manual':
+        default:
+          return indexById.get(left.id)! - indexById.get(right.id)!
+      }
+    }
+
+    function appendChildren(parentId: string | null, depth: number): void {
+      const children = visibleQuests
+        .filter((quest) => visibleParentId(quest) === parentId)
+        .sort(compare)
+
+      for (const quest of children) {
+        rows.push({ quest, depth })
+        appendChildren(quest.id, depth + 1)
+      }
+    }
+
+    appendChildren(null, 0)
+    return {
+      status,
+      rows,
+      total: quests.value.filter((quest) => quest.status === status).length,
+    }
+  })
+})
+const questRows = computed(() => questGroups.value.flatMap((group) => group.rows))
+
+async function toggleTypeFilterMenu(event: MouseEvent): Promise<void> {
+  const menu = typeFilterMenu.value
+  const trigger = event.currentTarget
+  if (!menu || !(trigger instanceof HTMLElement)) return
+
+  if (isTypeFilterMenuOpen.value) {
+    closeTypeFilterMenu()
+    return
+  }
+
+  closeTypeFilterMenu()
+  isTypeFilterMenuOpen.value = true
+  await nextTick()
+  if (!isTypeFilterMenuOpen.value) return
+
+  const triggerBounds = trigger.getBoundingClientRect()
+  const menuBounds = menu.getBoundingClientRect()
+  const gutter = 8
+  const left = Math.max(
+    gutter,
+    Math.min(triggerBounds.left, window.innerWidth - menuBounds.width - gutter),
+  )
+  const top =
+    triggerBounds.bottom + menuBounds.height + gutter <= window.innerHeight
+      ? triggerBounds.bottom + 4
+      : Math.max(gutter, triggerBounds.top - menuBounds.height - 4)
+  menu.style.left = `${left}px`
+  menu.style.top = `${top}px`
+}
+
+function closeTypeFilterMenu(): void {
+  isTypeFilterMenuOpen.value = false
+}
+
+function closeTypeFilterMenuOnEscape(event: KeyboardEvent): void {
+  if (event.key === 'Escape') closeTypeFilterMenu()
+}
+
+function closeTypeFilterMenuOnOutsideClick(event: PointerEvent): void {
+  const target = event.target
+  if (!(target instanceof Node)) return
+  const isInsideMenu = typeFilterMenu.value?.contains(target) ?? false
+  const isOnTrigger = target instanceof Element && !!target.closest('.quest-filter-trigger')
+  if (!isInsideMenu && !isOnTrigger) closeTypeFilterMenu()
+}
+
+function setStatusGroupExpanded(status: QuestStatus, isExpanded: boolean): void {
+  const expandedStatuses = new Set(expandedStatusGroups.value)
+  if (expandedStatuses.has(status) === isExpanded) return
+  if (isExpanded) expandedStatuses.add(status)
+  else expandedStatuses.delete(status)
+  expandedStatusGroups.value = expandedStatuses
+}
+
+function syncStatusGroupExpansion(status: QuestStatus, event: Event): void {
+  const details = event.currentTarget
+  if (details instanceof HTMLDetailsElement) {
+    setStatusGroupExpanded(status, details.open)
+  }
+}
+
+function expandStatusGroup(status: QuestStatus): void {
+  setStatusGroupExpanded(status, true)
+}
+
 function submitQuest(): void {
+  const isCreating = editingQuestId.value === null
+  const createdType = form.type
   const input: NewQuest = {
     title: form.title,
     type: form.type,
@@ -173,7 +279,145 @@ function submitQuest(): void {
 
   if (!saved) return
 
+  if (isCreating) {
+    expandStatusGroup('planned')
+    if (!typeFilters.value.includes(createdType)) typeFilters.value.push(createdType)
+  }
   closeQuestDialog()
+}
+
+function siblingQuests(quest: Quest): Quest[] {
+  return (
+    questGroups.value
+      .find((group) => group.status === quest.status)
+      ?.rows.map(({ quest: rowQuest }) => rowQuest)
+      .filter((candidate) => candidate.parentId === quest.parentId) ?? []
+  )
+}
+
+function canMoveQuest(quest: Quest, direction: 'up' | 'down'): boolean {
+  const siblings = siblingQuests(quest)
+  const index = siblings.findIndex((candidate) => candidate.id === quest.id)
+  return direction === 'up' ? index > 0 : index >= 0 && index < siblings.length - 1
+}
+
+function reorderQuest(quest: Quest, direction: 'up' | 'down'): void {
+  const siblings = siblingQuests(quest)
+  const index = siblings.findIndex((candidate) => candidate.id === quest.id)
+  const targetIndex = index + (direction === 'up' ? -1 : 1)
+  const target = siblings[targetIndex]
+  if (!target) return
+
+  const position: QuestMovePosition = direction === 'up' ? 'before' : 'after'
+  moveQuest(quest.id, quest.status, target.id, position)
+}
+
+function startQuestDrag(quest: Quest, event: DragEvent): void {
+  if (sortOrder.value !== 'manual') {
+    event.preventDefault()
+    return
+  }
+  draggedQuestId.value = quest.id
+  dragHoverTarget.value = null
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'move'
+    event.dataTransfer.setData('text/plain', quest.id)
+  }
+}
+
+function draggedQuest(event: DragEvent): Quest | undefined {
+  const questId = draggedQuestId.value || event.dataTransfer?.getData('text/plain')
+  return questId ? quests.value.find((quest) => quest.id === questId) : undefined
+}
+
+function updateDragHoverTarget(target: DragHoverTarget): void {
+  const current = dragHoverTarget.value
+  if (
+    current?.kind === target.kind &&
+    (current.kind === 'card'
+      ? target.kind === 'card' &&
+        current.questId === target.questId &&
+        current.position === target.position
+      : target.kind === 'status' && current.status === target.status)
+  ) {
+    return
+  }
+  dragHoverTarget.value = target
+}
+
+function hoverQuestCard(target: Quest, event: DragEvent): void {
+  const source = draggedQuest(event)
+  const bounds =
+    event.currentTarget instanceof HTMLElement ? event.currentTarget.getBoundingClientRect() : null
+  if (
+    !source ||
+    source.id === target.id ||
+    sortOrder.value !== 'manual' ||
+    (source.status === target.status && source.parentId !== target.parentId) ||
+    !bounds
+  ) {
+    dragHoverTarget.value = null
+    return
+  }
+
+  const position: QuestMovePosition =
+    event.clientY > bounds.top + bounds.height / 2 ? 'after' : 'before'
+  updateDragHoverTarget({ kind: 'card', questId: target.id, position })
+}
+
+function hoverStatusGroup(status: QuestStatus, event: DragEvent): void {
+  if (!draggedQuest(event) || sortOrder.value !== 'manual') {
+    dragHoverTarget.value = null
+    return
+  }
+  updateDragHoverTarget({ kind: 'status', status })
+}
+
+function clearDragState(): void {
+  draggedQuestId.value = null
+  dragHoverTarget.value = null
+}
+
+function revealMovedQuest(quest: Quest, status: QuestStatus): void {
+  expandStatusGroup(status)
+  if (!typeFilters.value.includes(quest.type))
+    typeFilters.value = [...typeFilters.value, quest.type]
+  if (
+    searchFilter.value &&
+    !quest.title.toLocaleLowerCase().includes(searchFilter.value.trim().toLocaleLowerCase())
+  ) {
+    searchFilter.value = ''
+  }
+}
+
+function dropQuestOnCard(target: Quest, event: DragEvent): void {
+  event.stopPropagation()
+  const source = draggedQuest(event)
+  clearDragState()
+  if (!source || source.id === target.id || sortOrder.value !== 'manual') return
+
+  const targetElement = event.currentTarget
+  const bounds = targetElement instanceof HTMLElement ? targetElement.getBoundingClientRect() : null
+  const position: QuestMovePosition =
+    bounds && event.clientY > bounds.top + bounds.height / 2 ? 'after' : 'before'
+  if (source.status === target.status && source.parentId !== target.parentId) return
+
+  const moved = moveQuest(
+    source.id,
+    target.status,
+    source.parentId === target.parentId ? target.id : undefined,
+    position,
+  )
+  if (moved && source.status !== target.status) revealMovedQuest(source, target.status)
+}
+
+function dropQuestInStatus(status: QuestStatus, event: DragEvent): void {
+  const source = draggedQuest(event)
+  clearDragState()
+  if (!source || sortOrder.value !== 'manual') return
+
+  const moved = moveQuest(source.id, status)
+  if (moved && source.status !== status) revealMovedQuest(source, status)
 }
 
 function resetForm(): void {
@@ -434,25 +678,41 @@ function displayStatus(status: Quest['status']): string {
           </div>
 
           <div class="quest-controls" aria-label="Quest filters and ordering">
-            <label class="quest-control">
-              <span>Status</span>
-              <select id="quest-status-filter" v-model="statusFilter">
-                <option value="all">All statuses</option>
-                <option value="active">Active</option>
-                <option value="planned">Planned</option>
-                <option value="completed">Completed</option>
-                <option value="archived">Archived</option>
-              </select>
-            </label>
-            <label class="quest-control">
+            <div class="quest-filter-control">
               <span>Type</span>
-              <select id="quest-type-filter" v-model="typeFilter">
-                <option value="all">All types</option>
-                <option value="main">Main Quest</option>
-                <option value="major">Major Quest</option>
-                <option value="side">Side Quest</option>
-              </select>
-            </label>
+              <button
+                class="quest-filter-trigger"
+                :class="{ 'is-open': isTypeFilterMenuOpen }"
+                type="button"
+                aria-controls="type-filter-options"
+                :aria-expanded="isTypeFilterMenuOpen"
+                @click="toggleTypeFilterMenu($event)"
+              >
+                {{ typeFilterSummary }}
+              </button>
+              <div
+                id="type-filter-options"
+                ref="typeFilterMenu"
+                class="quest-filter-options"
+                :class="{ 'is-open': isTypeFilterMenuOpen }"
+                role="group"
+                aria-label="Filter by type"
+              >
+                <label
+                  v-for="type in typeOptions"
+                  :key="type"
+                  :class="{ 'is-selected': typeFilters.includes(type) }"
+                >
+                  <input
+                    :id="`type-filter-${type}`"
+                    v-model="typeFilters"
+                    type="checkbox"
+                    :value="type"
+                  />
+                  <span>{{ displayType(type) }}</span>
+                </label>
+              </div>
+            </div>
             <label class="quest-control quest-search">
               <span>Search</span>
               <input
@@ -463,9 +723,9 @@ function displayStatus(status: Quest['status']): string {
               />
             </label>
             <label class="quest-control">
-              <span>Order</span>
+              <span>Order within status</span>
               <select id="quest-sort" v-model="sortOrder">
-                <option value="status">Active first</option>
+                <option value="manual">Manual order</option>
                 <option value="title">Title A-Z</option>
                 <option value="due-date">Due date</option>
                 <option value="created-newest">Newest first</option>
@@ -473,6 +733,10 @@ function displayStatus(status: Quest['status']): string {
               </select>
             </label>
           </div>
+          <p v-if="sortOrder === 'manual'" class="quest-order-help">
+            Drag quests to reorder them or drop them into another status group. Keyboard users can
+            use the move up and down buttons.
+          </p>
 
           <div v-if="!isReady" class="empty-state">
             <h3>Your saved quests couldn't be loaded</h3>
@@ -485,157 +749,244 @@ function displayStatus(status: Quest['status']): string {
           </div>
           <div v-else-if="questRows.length === 0" class="empty-state">
             <h3>No quests match these filters</h3>
-            <p>Try a different status, type, or search.</p>
+            <p>Try a different type or search.</p>
           </div>
 
-          <div v-else class="quest-list">
-            <article
-              v-for="{ quest, depth } in questRows"
-              :key="quest.id"
-              class="quest-card"
-              :class="`is-${quest.status}`"
-              :style="{ marginInlineStart: `${Math.min(depth, 4) * 1.1}rem` }"
+          <div v-else class="quest-groups">
+            <details
+              v-for="group in questGroups"
+              :key="group.status"
+              :id="`status-group-${group.status}`"
+              class="quest-status-group"
+              :class="[
+                `is-${group.status}`,
+                {
+                  'is-drop-target':
+                    dragHoverTarget?.kind === 'status' && dragHoverTarget.status === group.status,
+                },
+              ]"
+              :open="expandedStatusGroups.has(group.status)"
+              @toggle="syncStatusGroupExpansion(group.status, $event)"
+              @dragover.prevent="hoverStatusGroup(group.status, $event)"
+              @drop.prevent="dropQuestInStatus(group.status, $event)"
             >
-              <div class="quest-card-heading">
-                <div class="quest-card-title">
-                  <div class="quest-labels">
-                    <span class="type-label">{{ displayType(quest.type) }}</span>
-                    <span class="size-label">{{ quest.size === 'large' ? 'Large' : 'Small' }}</span>
-                    <span class="status-label">{{ displayStatus(quest.status) }}</span>
-                  </div>
-                  <h3>{{ quest.title }}</h3>
-                </div>
-                <div class="quest-card-tools">
-                  <button
-                    class="button button-secondary icon-button"
-                    type="button"
-                    :aria-label="`Edit ${quest.title}`"
-                    title="Edit quest"
-                    :disabled="!isReady || editingQuestId !== null"
-                    @click="openEditDialog(quest, $event)"
-                  >
-                    <svg
-                      aria-hidden="true"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      stroke-width="1.8"
-                    >
-                      <path d="M12 20h9" />
-                      <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z" />
-                    </svg>
-                  </button>
-                  <time v-if="quest.dueDate" class="due-date" :datetime="quest.dueDate">
-                    Due {{ quest.dueDate }}
-                  </time>
-                </div>
-              </div>
-
-              <p v-if="dependencyConflicts.has(quest.id)" class="conflict" role="status">
-                A prerequisite was reopened. This quest remains active; review its quest chain.
-              </p>
-              <p v-if="quest.parentId" class="parent-note">Subquest of {{ parentTitle(quest) }}</p>
-
-              <div v-if="progressLabels(quest.id).length" class="progress-list">
-                <span
-                  v-for="label in progressLabels(quest.id)"
-                  :key="`${quest.id}-${label}`"
-                  class="progress-label"
-                >
-                  {{ label }}
+              <summary :id="`status-toggle-${group.status}`" class="quest-group-heading">
+                <span class="quest-group-title" role="heading" aria-level="3">
+                  {{ displayStatus(group.status) }}
                 </span>
-              </div>
+                <span class="quest-group-count"
+                  >{{ group.rows.length }} matching · {{ group.total }} total</span
+                >
+                <span
+                  v-if="
+                    dragHoverTarget?.kind === 'status' && dragHoverTarget.status === group.status
+                  "
+                  class="quest-drop-hint"
+                  >Drop here</span
+                >
+                <span class="quest-group-chevron" aria-hidden="true"></span>
+              </summary>
+              <p v-if="group.rows.length === 0" class="quest-group-empty">
+                {{
+                  group.total === 0
+                    ? 'No quests in this status.'
+                    : 'No quests match the selected type or search.'
+                }}
+              </p>
+              <div v-else class="quest-list">
+                <article
+                  v-for="{ quest, depth } in group.rows"
+                  :key="quest.id"
+                  class="quest-card"
+                  :class="[
+                    `is-${quest.status}`,
+                    {
+                      'is-dragging': draggedQuestId === quest.id,
+                      'is-drop-before':
+                        dragHoverTarget?.kind === 'card' &&
+                        dragHoverTarget.questId === quest.id &&
+                        dragHoverTarget.position === 'before',
+                      'is-drop-after':
+                        dragHoverTarget?.kind === 'card' &&
+                        dragHoverTarget.questId === quest.id &&
+                        dragHoverTarget.position === 'after',
+                    },
+                  ]"
+                  :style="{ marginInlineStart: `${Math.min(depth, 4) * 1.1}rem` }"
+                  :draggable="isReady && sortOrder === 'manual'"
+                  @dragstart="startQuestDrag(quest, $event)"
+                  @dragend="clearDragState"
+                  @dragover.prevent.stop="hoverQuestCard(quest, $event)"
+                  @drop.prevent.stop="dropQuestOnCard(quest, $event)"
+                >
+                  <div class="quest-card-heading">
+                    <div class="quest-card-title">
+                      <div class="quest-labels">
+                        <span class="type-label">{{ displayType(quest.type) }}</span>
+                        <span class="size-label">{{
+                          quest.size === 'large' ? 'Large' : 'Small'
+                        }}</span>
+                        <span class="status-label">{{ displayStatus(quest.status) }}</span>
+                      </div>
+                      <h3>{{ quest.title }}</h3>
+                    </div>
+                    <div class="quest-card-tools">
+                      <button
+                        class="button button-secondary icon-button"
+                        type="button"
+                        :aria-label="`Edit ${quest.title}`"
+                        title="Edit quest"
+                        :disabled="!isReady || editingQuestId !== null"
+                        @click="openEditDialog(quest, $event)"
+                      >
+                        <svg
+                          aria-hidden="true"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                          stroke-width="1.8"
+                        >
+                          <path d="M12 20h9" />
+                          <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z" />
+                        </svg>
+                      </button>
+                      <time v-if="quest.dueDate" class="due-date" :datetime="quest.dueDate">
+                        Due {{ quest.dueDate }}
+                      </time>
+                    </div>
+                  </div>
 
-              <ul v-if="quest.checklist.length" class="checklist">
-                <li v-for="item in quest.checklist" :key="item.id">
-                  <label>
-                    <input
-                      type="checkbox"
-                      :checked="item.completed"
-                      :disabled="quest.status === 'archived' || !isReady"
-                      @change="toggleChecklistItem(quest.id, item.id)"
-                    />
-                    <span :class="{ 'is-checked': item.completed }">{{ item.title }}</span>
-                  </label>
-                </li>
-              </ul>
+                  <p v-if="dependencyConflicts.has(quest.id)" class="conflict" role="status">
+                    A prerequisite was reopened. This quest remains active; review its quest chain.
+                  </p>
+                  <p v-if="quest.parentId" class="parent-note">
+                    Subquest of {{ parentTitle(quest) }}
+                  </p>
 
-              <div class="quest-actions">
-                <div class="quest-state-actions">
-                  <template v-if="quest.status === 'planned'">
-                    <button
-                      class="button button-primary"
-                      type="button"
-                      :disabled="!isReady || !!activationMessage(quest)"
-                      @click="setQuestStatus(quest.id, 'active')"
+                  <div v-if="progressLabels(quest.id).length" class="progress-list">
+                    <span
+                      v-for="label in progressLabels(quest.id)"
+                      :key="`${quest.id}-${label}`"
+                      class="progress-label"
                     >
-                      Activate
-                    </button>
-                    <span v-if="activationMessage(quest)" class="availability">
-                      {{ activationMessage(quest) }}
+                      {{ label }}
                     </span>
-                  </template>
-                  <button
-                    v-if="quest.status === 'active'"
-                    class="button button-secondary"
-                    type="button"
-                    :disabled="!isReady"
-                    @click="setQuestStatus(quest.id, 'planned')"
-                  >
-                    Pause
-                  </button>
-                  <button
-                    v-if="quest.status === 'active' || quest.status === 'planned'"
-                    class="button button-secondary"
-                    type="button"
-                    :disabled="!isReady"
-                    @click="setQuestStatus(quest.id, 'completed')"
-                  >
-                    Mark complete
-                  </button>
-                  <button
-                    v-if="quest.status === 'completed'"
-                    class="button button-secondary"
-                    type="button"
-                    :disabled="!isReady"
-                    @click="setQuestStatus(quest.id, 'planned')"
-                  >
-                    Reopen
-                  </button>
-                </div>
-                <div class="quest-management-actions">
-                  <button
-                    v-if="quest.status !== 'archived'"
-                    class="button button-quiet"
-                    type="button"
-                    :disabled="!isReady"
-                    @click="setQuestStatus(quest.id, 'archived')"
-                  >
-                    Archive
-                  </button>
-                  <button
-                    v-else
-                    class="button button-secondary"
-                    type="button"
-                    :disabled="!isReady"
-                    @click="setQuestStatus(quest.id, 'planned')"
-                  >
-                    Restore
-                  </button>
-                  <button
-                    class="button button-danger"
-                    type="button"
-                    :aria-label="`Permanently delete ${quest.title}`"
-                    :disabled="!isReady || editingQuestId !== null"
-                    @click="openDeleteDialog(quest, $event)"
-                  >
-                    Delete
-                  </button>
-                </div>
+                  </div>
+
+                  <ul v-if="quest.checklist.length" class="checklist">
+                    <li v-for="item in quest.checklist" :key="item.id">
+                      <label>
+                        <input
+                          type="checkbox"
+                          :checked="item.completed"
+                          :disabled="quest.status === 'archived' || !isReady"
+                          @change="toggleChecklistItem(quest.id, item.id)"
+                        />
+                        <span :class="{ 'is-checked': item.completed }">{{ item.title }}</span>
+                      </label>
+                    </li>
+                  </ul>
+
+                  <div class="quest-actions">
+                    <div class="quest-state-actions">
+                      <template v-if="quest.status === 'planned'">
+                        <button
+                          class="button button-primary"
+                          type="button"
+                          :disabled="!isReady || !!activationMessage(quest)"
+                          @click="setQuestStatus(quest.id, 'active')"
+                        >
+                          Activate
+                        </button>
+                        <span v-if="activationMessage(quest)" class="availability">
+                          {{ activationMessage(quest) }}
+                        </span>
+                      </template>
+                      <button
+                        v-if="quest.status === 'active'"
+                        class="button button-secondary"
+                        type="button"
+                        :disabled="!isReady"
+                        @click="setQuestStatus(quest.id, 'planned')"
+                      >
+                        Pause
+                      </button>
+                      <button
+                        v-if="quest.status === 'active' || quest.status === 'planned'"
+                        class="button button-secondary"
+                        type="button"
+                        :disabled="!isReady"
+                        @click="setQuestStatus(quest.id, 'completed')"
+                      >
+                        Mark complete
+                      </button>
+                      <button
+                        v-if="quest.status === 'completed'"
+                        class="button button-secondary"
+                        type="button"
+                        :disabled="!isReady"
+                        @click="setQuestStatus(quest.id, 'planned')"
+                      >
+                        Reopen
+                      </button>
+                    </div>
+                    <div class="quest-management-actions">
+                      <template v-if="sortOrder === 'manual'">
+                        <button
+                          class="button button-quiet reorder-button"
+                          type="button"
+                          :aria-label="`Move ${quest.title} up`"
+                          title="Move up"
+                          :disabled="!isReady || !canMoveQuest(quest, 'up')"
+                          @click="reorderQuest(quest, 'up')"
+                        >
+                          ↑
+                        </button>
+                        <button
+                          class="button button-quiet reorder-button"
+                          type="button"
+                          :aria-label="`Move ${quest.title} down`"
+                          title="Move down"
+                          :disabled="!isReady || !canMoveQuest(quest, 'down')"
+                          @click="reorderQuest(quest, 'down')"
+                        >
+                          ↓
+                        </button>
+                      </template>
+                      <button
+                        v-if="quest.status !== 'archived'"
+                        class="button button-quiet"
+                        type="button"
+                        :disabled="!isReady"
+                        @click="setQuestStatus(quest.id, 'archived')"
+                      >
+                        Archive
+                      </button>
+                      <button
+                        v-else
+                        class="button button-secondary"
+                        type="button"
+                        :disabled="!isReady"
+                        @click="setQuestStatus(quest.id, 'planned')"
+                      >
+                        Restore
+                      </button>
+                      <button
+                        class="button button-danger"
+                        type="button"
+                        :aria-label="`Permanently delete ${quest.title}`"
+                        :disabled="!isReady || editingQuestId !== null"
+                        @click="openDeleteDialog(quest, $event)"
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  </div>
+                </article>
               </div>
-            </article>
+            </details>
           </div>
         </section>
       </div>

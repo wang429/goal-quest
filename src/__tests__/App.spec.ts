@@ -77,7 +77,6 @@ describe('App feedback links', () => {
       title: 'New title',
       status: 'active',
     })
-
   })
 
   it('opens the new quest dialog from the section button and creates a quest', async () => {
@@ -103,6 +102,7 @@ describe('App feedback links', () => {
     expect(wrapper.find('.manual-progress').exists()).toBe(false)
     expect(wrapper.find('#quest-manual-progress').exists()).toBe(false)
 
+    await wrapper.get('#status-toggle-planned').trigger('click')
     await wrapper.get('[aria-label="Edit Quest"]').trigger('click')
     const progressInput = wrapper.get('#quest-manual-progress')
     expect((progressInput.element as HTMLInputElement).value).toBe('25')
@@ -115,9 +115,10 @@ describe('App feedback links', () => {
     expect(wrapper.find('#quest-manual-progress').exists()).toBe(false)
   })
 
-  it('places edit in the card heading and archive/delete in the right-side action group', () => {
+  it('places edit in the card heading and archive/delete in the right-side action group', async () => {
     saveQuests(window.localStorage, [makeQuest({ id: 'quest-1', title: 'Quest' })])
     const wrapper = mount(App)
+    await wrapper.get('#status-toggle-planned').trigger('click')
     const card = wrapper.get('article')
 
     expect(card.get('.quest-card-tools [aria-label="Edit Quest"]').attributes('aria-label')).toBe(
@@ -131,20 +132,52 @@ describe('App feedback links', () => {
     ).toBe('Permanently delete Quest')
   })
 
-  it('orders active quests above archived quests by default', () => {
+  it('shows active quests by default and groups the available statuses', () => {
     saveQuests(window.localStorage, [
       makeQuest({ id: 'archived', title: 'Archived quest', status: 'archived' }),
       makeQuest({ id: 'active', title: 'Active quest', status: 'active' }),
+      makeQuest({ id: 'planned', title: 'Planned quest', status: 'planned' }),
     ])
     const wrapper = mount(App)
 
-    expect(wrapper.findAll('article h3').map((heading) => heading.text())).toEqual([
-      'Active quest',
-      'Archived quest',
+    expect(
+      wrapper
+        .get('#status-group-active')
+        .findAll('article h3')
+        .map((heading) => heading.text()),
+    ).toEqual(['Active quest'])
+    expect(wrapper.findAll('.quest-group-title').map((heading) => heading.text())).toEqual([
+      'Active',
+      'Planned',
+      'Completed',
+      'Archived',
     ])
+    expect(wrapper.get('#status-group-active').element).toHaveProperty('open', true)
+    expect(wrapper.get('#status-group-planned').element).toHaveProperty('open', false)
   })
 
-  it('filters quests by status and sorts visible quests by title', async () => {
+  it('keeps status groups independently collapsible', async () => {
+    saveQuests(window.localStorage, [
+      makeQuest({ id: 'active', status: 'active' }),
+      makeQuest({ id: 'planned', status: 'planned' }),
+    ])
+    const wrapper = mount(App)
+    const activeGroup = wrapper.get('#status-group-active')
+    const plannedGroup = wrapper.get('#status-group-planned')
+
+    expect(wrapper.find('#status-filter-options').exists()).toBe(false)
+    expect(activeGroup.element).toHaveProperty('open', true)
+    expect(plannedGroup.element).toHaveProperty('open', false)
+
+    await plannedGroup.get('summary').trigger('click')
+    expect(plannedGroup.element).toHaveProperty('open', true)
+    expect(activeGroup.element).toHaveProperty('open', true)
+
+    await activeGroup.get('summary').trigger('click')
+    expect(activeGroup.element).toHaveProperty('open', false)
+  })
+
+  it('sorts quests independently within each status group', async () => {
     saveQuests(window.localStorage, [
       makeQuest({ id: 'active-z', title: 'Zulu', status: 'active' }),
       makeQuest({ id: 'active-a', title: 'Alpha', status: 'active' }),
@@ -152,13 +185,87 @@ describe('App feedback links', () => {
     ])
     const wrapper = mount(App)
 
-    await wrapper.get('#quest-status-filter').setValue('active')
     await wrapper.get('#quest-sort').setValue('title')
 
-    expect(wrapper.findAll('article h3').map((heading) => heading.text())).toEqual([
+    const groups = wrapper.findAll('.quest-status-group')
+    expect(groups[0]?.findAll('article h3').map((heading) => heading.text())).toEqual([
       'Alpha',
       'Zulu',
     ])
+    expect(groups[1]?.findAll('article h3').map((heading) => heading.text())).toEqual(['Bravo'])
+  })
+
+  it('filters by multiple quest types with selected options highlighted', async () => {
+    saveQuests(window.localStorage, [
+      makeQuest({ id: 'main', title: 'Main', type: 'main', status: 'active' }),
+      makeQuest({ id: 'side', title: 'Side', type: 'side', status: 'active' }),
+    ])
+    const wrapper = mount(App)
+
+    await wrapper.get('#type-filter-main').setValue(false)
+
+    expect(wrapper.findAll('article h3').map((heading) => heading.text())).toEqual(['Side'])
+    expect(
+      wrapper.get('#type-filter-side').element.parentElement?.classList.contains('is-selected'),
+    ).toBe(true)
+  })
+
+  it('moves a quest into a different status group by dropping it there', async () => {
+    saveQuests(window.localStorage, [
+      makeQuest({ id: 'planned', title: 'Planned' }),
+      makeQuest({ id: 'active', title: 'Active', status: 'active' }),
+    ])
+    const wrapper = mount(App)
+    await wrapper.get('#status-toggle-planned').trigger('click')
+
+    const plannedCard = wrapper
+      .findAll('article')
+      .find((card) => card.get('h3').text() === 'Planned')
+    const activeCard = wrapper.findAll('article').find((card) => card.get('h3').text() === 'Active')
+    if (!plannedCard || !activeCard) throw new Error('Expected both status groups to be visible.')
+
+    const dataTransfer = {
+      effectAllowed: '',
+      setData() {},
+      getData() {
+        return 'planned'
+      },
+    }
+    const dragStart = new Event('dragstart', { bubbles: true, cancelable: true })
+    Object.defineProperty(dragStart, 'dataTransfer', { value: dataTransfer })
+    plannedCard.element.dispatchEvent(dragStart)
+
+    const dragOverCard = new Event('dragover', { bubbles: true, cancelable: true })
+    Object.defineProperty(dragOverCard, 'clientY', { value: 0 })
+    activeCard.element.dispatchEvent(dragOverCard)
+    await nextTick()
+    expect(activeCard.classes()).toContain('is-drop-before')
+
+    const completedGroup = wrapper.get('#status-group-completed')
+    const dragOverGroup = new Event('dragover', { bubbles: true, cancelable: true })
+    completedGroup.element.dispatchEvent(dragOverGroup)
+    await nextTick()
+    expect(completedGroup.classes()).toContain('is-drop-target')
+    expect(activeCard.classes()).not.toContain('is-drop-before')
+
+    const drop = new Event('drop', { bubbles: true, cancelable: true })
+    Object.defineProperties(drop, {
+      dataTransfer: { value: dataTransfer },
+      clientY: { value: 0 },
+    })
+    activeCard.element.dispatchEvent(drop)
+    await nextTick()
+    expect(activeCard.classes()).not.toContain('is-drop-before')
+
+    const savedQuests = JSON.parse(window.localStorage.getItem('goal-quest:data') ?? '{}').quests
+    expect(savedQuests.find((quest: { id: string }) => quest.id === 'planned')?.status).toBe(
+      'active',
+    )
+    const activeGroupHeadings = wrapper
+      .findAll('.quest-status-group')[0]
+      ?.findAll('article h3')
+      .map((heading) => heading.text())
+    expect(activeGroupHeadings).toEqual(['Planned', 'Active'])
   })
 
   it('asks whether to promote or remove subquests before deleting an active quest', async () => {
@@ -197,6 +304,7 @@ describe('App feedback links', () => {
       makeQuest({ id: 'dependent', prerequisiteIds: ['parent', 'child'] }),
     ])
     const wrapper = mount(App)
+    await wrapper.get('#status-toggle-planned').trigger('click')
 
     await wrapper.get('[aria-label="Permanently delete Parent"]').trigger('click')
     const dialog = wrapper.get('[role="dialog"]')
