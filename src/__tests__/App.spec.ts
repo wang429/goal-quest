@@ -8,6 +8,19 @@ import App from '../App.vue'
 describe('App feedback links', () => {
   beforeEach(() => {
     const values = new Map<string, string>()
+    Object.defineProperty(HTMLDialogElement.prototype, 'showModal', {
+      configurable: true,
+      value(this: HTMLDialogElement) {
+        this.setAttribute('open', '')
+      },
+    })
+    Object.defineProperty(HTMLDialogElement.prototype, 'close', {
+      configurable: true,
+      value(this: HTMLDialogElement) {
+        this.removeAttribute('open')
+        this.dispatchEvent(new Event('close'))
+      },
+    })
     Object.defineProperty(window, 'localStorage', {
       configurable: true,
       value: {
@@ -50,18 +63,35 @@ describe('App feedback links', () => {
     const wrapper = mount(App)
 
     await wrapper.get('[aria-label="Edit Old title"]').trigger('click')
-    expect(wrapper.get('.create-panel h2').text()).toBe('Edit quest')
+    expect(wrapper.get('.quest-dialog h2').text()).toBe('Edit quest')
     expect((wrapper.get('#quest-title').element as HTMLInputElement).value).toBe('Old title')
 
     await wrapper.get('#quest-title').setValue('New title')
     await wrapper.get('.quest-form').trigger('submit')
 
     expect(wrapper.get('article h3').text()).toBe('New title')
-    expect(JSON.parse(window.localStorage.getItem('goal-quest:data') ?? '{}').quests[0]).toMatchObject({
+    expect(
+      JSON.parse(window.localStorage.getItem('goal-quest:data') ?? '{}').quests[0],
+    ).toMatchObject({
       id: 'quest-1',
       title: 'New title',
       status: 'active',
     })
+
+  })
+
+  it('opens the new quest dialog from the section button and creates a quest', async () => {
+    const wrapper = mount(App)
+
+    await wrapper.get('.section-heading-actions button').trigger('click')
+    expect(wrapper.get('.quest-dialog').attributes('open')).toBeDefined()
+    expect(wrapper.get('.quest-dialog h2').text()).toBe('Create a quest')
+
+    await wrapper.get('#quest-title').setValue('A fresh quest')
+    await wrapper.get('.quest-form').trigger('submit')
+
+    expect(wrapper.get('article h3').text()).toBe('A fresh quest')
+    expect(wrapper.get('.quest-dialog').attributes('open')).toBeUndefined()
   })
 
   it('shows manual progress only while editing an eligible quest', async () => {
@@ -95,9 +125,9 @@ describe('App feedback links', () => {
     )
     expect(card.get('.quest-management-actions').text()).toContain('Archive')
     expect(
-      card.get('.quest-management-actions [aria-label="Permanently delete Quest"]').attributes(
-        'aria-label',
-      ),
+      card
+        .get('.quest-management-actions [aria-label="Permanently delete Quest"]')
+        .attributes('aria-label'),
     ).toBe('Permanently delete Quest')
   })
 
@@ -153,7 +183,9 @@ describe('App feedback links', () => {
     const savedQuests = JSON.parse(window.localStorage.getItem('goal-quest:data') ?? '{}').quests
     expect(savedQuests.find((quest: { id: string }) => quest.id === 'parent')).toBeUndefined()
     expect(savedQuests.find((quest: { id: string }) => quest.id === 'child')?.parentId).toBeNull()
-    expect(savedQuests.find((quest: { id: string }) => quest.id === 'dependent')?.prerequisiteIds).toEqual([])
+    expect(
+      savedQuests.find((quest: { id: string }) => quest.id === 'dependent')?.prerequisiteIds,
+    ).toEqual([])
     wrapper.unmount()
   })
 
