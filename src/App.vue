@@ -20,6 +20,8 @@ import {
 type DragHoverTarget =
   | { kind: 'card'; questId: string; position: QuestMovePosition }
   | { kind: 'status'; status: QuestStatus }
+type CompletionAnimationSource = 'drag'
+const COMPLETION_BUTTON_DELAY_MS = 360
 
 const {
   quests,
@@ -77,6 +79,7 @@ const deleteCancelButton = ref<HTMLButtonElement | null>(null)
 const deleteDialog = ref<HTMLElement | null>(null)
 const activeQuests = computed(() => quests.value.filter((quest) => quest.status === 'active'))
 const completedQuests = computed(() => quests.value.filter((quest) => quest.status === 'completed'))
+const isCompletedStarFlashing = ref(false)
 const statusOptions: QuestStatus[] = ['active', 'planned', 'completed', 'archived']
 const typeOptions: QuestType[] = ['main', 'major', 'side']
 const expandedStatusGroups = ref<Set<QuestStatus>>(new Set(['active']))
@@ -90,6 +93,9 @@ const sortOrder = ref<'manual' | 'title' | 'due-date' | 'created-newest' | 'crea
 )
 const draggedQuestId = ref<string | null>(null)
 const dragHoverTarget = ref<DragHoverTarget | null>(null)
+const completionAnimations = ref(new Map<string, CompletionAnimationSource>())
+const pendingCompletionIds = ref(new Set<string>())
+const pendingCompletionTimers = new Map<string, number>()
 const deleteTargetQuest = computed(() =>
   quests.value.find((quest) => quest.id === deleteTargetQuestId.value),
 )
@@ -138,6 +144,13 @@ watch(notesDialogOpen, async (isOpen) => {
   notesTextarea.value?.focus()
 })
 
+watch(
+  () => completedQuests.value.length,
+  (count, previousCount) => {
+    if (count > previousCount) isCompletedStarFlashing.value = true
+  },
+)
+
 onMounted(() => {
   window.addEventListener('scroll', closeTypeFilterMenu, true)
   window.addEventListener('resize', closeTypeFilterMenu)
@@ -150,6 +163,8 @@ onBeforeUnmount(() => {
   window.removeEventListener('resize', closeTypeFilterMenu)
   window.removeEventListener('keydown', closeTypeFilterMenuOnEscape, true)
   window.removeEventListener('pointerdown', closeTypeFilterMenuOnOutsideClick, true)
+  for (const timer of pendingCompletionTimers.values()) window.clearTimeout(timer)
+  pendingCompletionTimers.clear()
 })
 
 const questGroups = computed(() => {
@@ -406,6 +421,53 @@ function clearDragState(): void {
   dragHoverTarget.value = null
 }
 
+function playCompletionAnimation(questId: string): void {
+  const animations = new Map(completionAnimations.value)
+  animations.set(questId, 'drag')
+  completionAnimations.value = animations
+}
+
+function finishCompletionAnimation(questId: string, event: AnimationEvent): void {
+  if (
+    event.target !== event.currentTarget ||
+    event.animationName !== 'quest-completion-drag' ||
+    !completionAnimations.value.has(questId)
+  ) {
+    return
+  }
+
+  const animations = new Map(completionAnimations.value)
+  animations.delete(questId)
+  completionAnimations.value = animations
+}
+
+function finishCompletedStarFlash(event: AnimationEvent): void {
+  if (event.target === event.currentTarget && event.animationName === 'completed-star-flash') {
+    isCompletedStarFlashing.value = false
+  }
+}
+
+function completeQuest(questId: string): void {
+  const quest = quests.value.find((candidate) => candidate.id === questId)
+  if (!quest || quest.status === 'completed' || pendingCompletionIds.value.has(questId)) return
+
+  const startingStatus = quest.status
+  const pendingIds = new Set(pendingCompletionIds.value)
+  pendingIds.add(questId)
+  pendingCompletionIds.value = pendingIds
+
+  const timer = window.setTimeout(() => {
+    pendingCompletionTimers.delete(questId)
+    const remainingIds = new Set(pendingCompletionIds.value)
+    remainingIds.delete(questId)
+    pendingCompletionIds.value = remainingIds
+
+    const currentQuest = quests.value.find((candidate) => candidate.id === questId)
+    if (currentQuest?.status === startingStatus) setQuestStatus(questId, 'completed')
+  }, COMPLETION_BUTTON_DELAY_MS)
+  pendingCompletionTimers.set(questId, timer)
+}
+
 function revealMovedQuest(quest: Quest, status: QuestStatus): void {
   expandStatusGroup(status)
   if (!typeFilters.value.includes(quest.type))
@@ -436,7 +498,10 @@ function dropQuestOnCard(target: Quest, event: DragEvent): void {
     source.parentId === target.parentId ? target.id : undefined,
     position,
   )
-  if (moved && source.status !== target.status) revealMovedQuest(source, target.status)
+  if (moved && source.status !== target.status) {
+    revealMovedQuest(source, target.status)
+    if (target.status === 'completed') playCompletionAnimation(source.id)
+  }
 }
 
 function dropQuestInStatus(status: QuestStatus, event: DragEvent): void {
@@ -445,7 +510,10 @@ function dropQuestInStatus(status: QuestStatus, event: DragEvent): void {
   if (!source || sortOrder.value !== 'manual') return
 
   const moved = moveQuest(source.id, status)
-  if (moved && source.status !== status) revealMovedQuest(source, status)
+  if (moved && source.status !== status) {
+    revealMovedQuest(source, status)
+    if (status === 'completed') playCompletionAnimation(source.id)
+  }
 }
 
 function resetForm(): void {
@@ -775,7 +843,14 @@ function displayStatus(status: Quest['status']): string {
         <div class="capacity-completed" aria-label="Completed quests">
           <span class="capacity-completed-label">COMPLETED</span>
           <div class="capacity-completed-total">
-            <svg class="completed-star" aria-hidden="true" viewBox="0 0 24 24" fill="currentColor">
+            <svg
+              class="completed-star"
+              :class="{ 'is-flashing': isCompletedStarFlashing }"
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              fill="currentColor"
+              @animationend="finishCompletedStarFlash"
+            >
               <path
                 d="m12 2.5 2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3.1-5.8 3.1 1.1-6.5-4.7-4.6 6.5-.9L12 2.5Z"
               />
@@ -946,9 +1021,12 @@ function displayStatus(status: Quest['status']): string {
                         dragHoverTarget?.kind === 'card' &&
                         dragHoverTarget.questId === quest.id &&
                         dragHoverTarget.position === 'after',
+                      'is-completion-pending': pendingCompletionIds.has(quest.id),
+                      'is-completion-drag': completionAnimations.get(quest.id) === 'drag',
                     },
                   ]"
                   :style="{ marginInlineStart: `${Math.min(depth, 4) * 1.1}rem` }"
+                  @animationend="finishCompletionAnimation(quest.id, $event)"
                   @dragover.prevent.stop="hoverQuestCard(quest, $event)"
                   @drop.prevent.stop="dropQuestOnCard(quest, $event)"
                 >
@@ -966,7 +1044,20 @@ function displayStatus(status: Quest['status']): string {
                         }}</span>
                         <span class="status-label">{{ displayStatus(quest.status) }}</span>
                       </div>
-                      <h3>{{ quest.title }}</h3>
+                      <h3>
+                        {{ quest.title }}
+                        <svg
+                          v-if="completionAnimations.has(quest.id)"
+                          class="completion-flash-star"
+                          aria-hidden="true"
+                          viewBox="0 0 24 24"
+                          fill="currentColor"
+                        >
+                          <path
+                            d="m12 2.5 2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3.1-5.8 3.1 1.1-6.5-4.7-4.6 6.5-.9L12 2.5Z"
+                          />
+                        </svg>
+                      </h3>
                       <p v-if="quest.description" class="quest-description">
                         {{ quest.description }}
                       </p>
@@ -1122,16 +1213,19 @@ function displayStatus(status: Quest['status']): string {
                       <button
                         v-if="quest.status === 'active' || quest.status === 'planned'"
                         class="button completion-button"
+                        :class="{ 'is-pending': pendingCompletionIds.has(quest.id) }"
                         type="button"
-                        :disabled="!isReady"
-                        @click="setQuestStatus(quest.id, 'completed')"
+                        :disabled="!isReady || pendingCompletionIds.has(quest.id)"
+                        @click="completeQuest(quest.id)"
                       >
                         <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor">
                           <path
                             d="m12 2.5 2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3.1-5.8 3.1 1.1-6.5-4.7-4.6 6.5-.9L12 2.5Z"
                           />
                         </svg>
-                        <span>Mark complete</span>
+                        <span>{{
+                          pendingCompletionIds.has(quest.id) ? 'Completing' : 'Mark complete'
+                        }}</span>
                       </button>
                       <button
                         v-if="quest.status === 'completed'"

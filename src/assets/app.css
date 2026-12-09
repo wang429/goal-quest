@@ -211,6 +211,36 @@
   width: 1.25rem;
   height: 1.25rem;
   color: #f0c75e;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.completed-star.is-flashing {
+  animation: completed-star-flash 760ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@keyframes completed-star-flash {
+  0% {
+    transform: scale(1) rotate(0);
+    filter: drop-shadow(0 0 0 rgb(240 199 94 / 0%));
+  }
+
+  24% {
+    transform: scale(1.55) rotate(-18deg);
+    filter: drop-shadow(0 0 7px rgb(240 199 94 / 85%));
+    color: #ffe28a;
+  }
+
+  52% {
+    transform: scale(0.88) rotate(9deg);
+    filter: drop-shadow(0 0 3px rgb(240 199 94 / 55%));
+  }
+
+  100% {
+    transform: scale(1) rotate(0);
+    filter: drop-shadow(0 0 0 rgb(240 199 94 / 0%));
+    color: #f0c75e;
+  }
 }
 
 .workspace {
@@ -601,6 +631,94 @@
   }
 }
 
+.quest-card.is-completion-pending {
+  animation: quest-completion-pending 340ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.quest-card.is-completion-drag {
+  animation: quest-completion-drag 640ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.completion-flash-star {
+  width: 1.1rem;
+  height: 1.1rem;
+  margin-inline-start: 0.3rem;
+  color: #e0ad20;
+  vertical-align: -0.15em;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: completion-flash-star 700ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@keyframes completion-flash-star {
+  0% {
+    opacity: 0;
+    transform: scale(0.3) rotate(-35deg);
+  }
+
+  30% {
+    opacity: 1;
+    transform: scale(1.45) rotate(12deg);
+    filter: drop-shadow(0 0 7px rgb(240 199 94 / 85%));
+  }
+
+  58% {
+    transform: scale(0.85) rotate(-7deg);
+  }
+
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0);
+    filter: none;
+  }
+}
+
+@keyframes quest-completion-pending {
+  0% {
+    transform: scale(1);
+    box-shadow: 0 5px 16px rgb(34 47 39 / 4%);
+  }
+
+  32% {
+    transform: scale(1.03);
+    box-shadow:
+      0 0 0 5px rgb(240 199 94 / 34%),
+      0 12px 28px rgb(34 47 39 / 12%);
+  }
+
+  62% {
+    transform: scale(0.99);
+  }
+
+  100% {
+    transform: scale(1);
+    box-shadow: 0 5px 16px rgb(34 47 39 / 4%);
+  }
+}
+
+@keyframes quest-completion-drag {
+  0% {
+    transform: translateX(1rem) scale(0.98);
+    opacity: 0.55;
+    box-shadow: 0 0 0 4px rgb(240 199 94 / 24%);
+  }
+
+  42% {
+    transform: translateX(-0.3rem) scale(1.01);
+    opacity: 1;
+  }
+
+  70% {
+    transform: translateX(0.15rem) scale(1);
+  }
+
+  100% {
+    transform: translateX(0) scale(1);
+    opacity: 1;
+    box-shadow: 0 5px 16px rgb(34 47 39 / 4%);
+  }
+}
+
 .quest-card.is-completed {
   border-color: #e2c46d;
   background: #fff3d4;
@@ -615,6 +733,16 @@
   .quest-card,
   .quest-status-group {
     transition: none;
+  }
+
+  .quest-card.is-completion-pending,
+  .quest-card.is-completion-drag {
+    animation-duration: 1ms;
+  }
+
+  .completed-star.is-flashing,
+  .completion-flash-star {
+    animation-duration: 1ms;
   }
 
   .quest-card.is-drop-before::before,
@@ -957,6 +1085,39 @@
 .completion-button svg {
   width: 0.95rem;
   height: 0.95rem;
+}
+
+.completion-button.is-pending svg {
+  animation: completion-button-star-flash 340ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+@keyframes completion-button-star-flash {
+  0% {
+    transform: scale(1) rotate(0);
+    filter: drop-shadow(0 0 0 rgb(255 255 255 / 0%));
+  }
+
+  28% {
+    transform: scale(1.55) rotate(-16deg);
+    filter: drop-shadow(0 0 5px rgb(255 255 255 / 85%));
+  }
+
+  58% {
+    transform: scale(0.9) rotate(8deg);
+  }
+
+  100% {
+    transform: scale(1) rotate(0);
+    filter: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .completion-button.is-pending svg {
+    animation-duration: 1ms;
+  }
 }
 
 .button-secondary {

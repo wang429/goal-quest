@@ -472,6 +472,74 @@ describe('App feedback links', () => {
     expect(activeGroupHeadings).toEqual(['Planned', 'Active'])
   })
 
+  it('uses distinct completion animations for the button and a completed-group drop', async () => {
+    saveQuests(window.localStorage, [
+      makeQuest({ id: 'button-quest', title: 'Button quest' }),
+      makeQuest({ id: 'drag-quest', title: 'Drag quest' }),
+    ])
+    const wrapper = mount(App)
+    await wrapper.get('#status-toggle-planned').trigger('click')
+    await wrapper.get('#status-toggle-completed').trigger('click')
+
+    const plannedButtonCard = wrapper
+      .findAll('.quest-card')
+      .find((card) => card.get('h3').text() === 'Button quest')
+    if (!plannedButtonCard) throw new Error('Expected the quest with the completion button.')
+    await plannedButtonCard.get('.completion-button').trigger('click')
+    await nextTick()
+    const pendingButtonCard = wrapper
+      .findAll('.quest-card')
+      .find((card) => card.get('h3').text() === 'Button quest')
+    if (!pendingButtonCard)
+      throw new Error('Expected the quest to remain visible before completion.')
+    expect(pendingButtonCard.classes()).toContain('is-completion-pending')
+    expect(pendingButtonCard.get('.completion-button').attributes('disabled')).toBeDefined()
+    expect(pendingButtonCard.get('.completion-button').text()).toContain('Completing')
+    expect(
+      JSON.parse(window.localStorage.getItem('goal-quest:data') ?? '{}').quests.find(
+        (quest: { id: string }) => quest.id === 'button-quest',
+      ).status,
+    ).toBe('planned')
+
+    await new Promise((resolve) => window.setTimeout(resolve, 380))
+    await nextTick()
+
+    const buttonCompletedCard = wrapper
+      .findAll('.quest-card')
+      .find((card) => card.get('h3').text() === 'Button quest')
+    if (!buttonCompletedCard) throw new Error('Expected the button-completed quest.')
+    expect(wrapper.get('.completed-star').classes()).toContain('is-flashing')
+
+    await wrapper.get('[aria-label="Enter edit mode"]').trigger('click')
+    const dragCard = wrapper
+      .findAll('.quest-card')
+      .find((card) => card.get('h3').text() === 'Drag quest')
+    if (!dragCard) throw new Error('Expected the draggable quest.')
+    const dataTransfer = {
+      effectAllowed: '',
+      setData() {},
+      getData() {
+        return 'drag-quest'
+      },
+    }
+    const dragStart = new Event('dragstart', { bubbles: true, cancelable: true })
+    Object.defineProperty(dragStart, 'dataTransfer', { value: dataTransfer })
+    dragCard.get('.quest-card-title').element.dispatchEvent(dragStart)
+
+    const drop = new Event('drop', { bubbles: true, cancelable: true })
+    Object.defineProperty(drop, 'dataTransfer', { value: dataTransfer })
+    wrapper.get('#status-group-completed').element.dispatchEvent(drop)
+    await nextTick()
+
+    const dragCompletedCard = wrapper
+      .findAll('.quest-card')
+      .find((card) => card.get('h3').text() === 'Drag quest')
+    if (!dragCompletedCard) throw new Error('Expected the dragged quest in Completed.')
+    expect(dragCompletedCard.classes()).toContain('is-completion-drag')
+    expect(dragCompletedCard.classes()).not.toContain('is-completion-button')
+    expect(dragCompletedCard.find('.completion-flash-star').exists()).toBe(true)
+  })
+
   it('asks whether to promote or remove subquests before deleting an active quest', async () => {
     saveQuests(window.localStorage, [
       makeQuest({ id: 'parent', title: 'Parent', status: 'active' }),
