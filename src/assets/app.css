@@ -145,7 +145,13 @@
   background: #293d34;
 }
 
-.capacity-panel > div:first-child {
+.capacity-summary {
+  display: flex;
+  align-items: center;
+  gap: 1.5rem;
+}
+
+.capacity-active-count {
   display: grid;
   gap: 0.1rem;
 }
@@ -169,6 +175,7 @@
 
 .capacity-details {
   display: flex;
+  align-self: flex-end;
   flex-wrap: wrap;
   gap: 0.6rem;
 }
@@ -182,14 +189,15 @@
 }
 
 .capacity-completed {
-  display: flex;
-  align-items: center;
-  gap: 0.45rem;
+  display: grid;
+  justify-items: start;
+  gap: 0.1rem;
 }
 
-.capacity-completed > div {
-  display: grid;
-  gap: 0.1rem;
+.capacity-completed-total {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
 }
 
 .capacity-completed-label {
@@ -1149,6 +1157,15 @@
   .capacity-panel {
     align-items: start;
     flex-direction: column;
+  }
+
+  .capacity-summary {
+    flex-wrap: wrap;
+    gap: 0.7rem 1rem;
+  }
+
+  .capacity-completed {
+    align-self: flex-end;
   }
 
   .due-date {

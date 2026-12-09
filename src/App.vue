@@ -709,22 +709,24 @@ function displayStatus(status: Quest['status']): string {
       </div>
 
       <section class="capacity-panel" aria-label="Active quest capacity">
-        <div>
-          <span class="capacity-label">ACTIVE QUESTS</span>
-          <strong>{{ activeQuests.length }}<span> / 15</span></strong>
-        </div>
-        <div class="capacity-details">
-          <span>Main {{ activeQuests.filter((quest) => quest.type === 'main').length }}/1</span>
-          <span>Major {{ activeQuests.filter((quest) => quest.type === 'major').length }}/3</span>
+        <div class="capacity-summary">
+          <div class="capacity-active-count">
+            <span class="capacity-label">ACTIVE QUESTS</span>
+            <strong>{{ activeQuests.length }}<span> / 15</span></strong>
+          </div>
+          <div class="capacity-details">
+            <span>Main {{ activeQuests.filter((quest) => quest.type === 'main').length }}/1</span>
+            <span>Major {{ activeQuests.filter((quest) => quest.type === 'major').length }}/3</span>
+          </div>
         </div>
         <div class="capacity-completed" aria-label="Completed quests">
-          <svg class="completed-star" aria-hidden="true" viewBox="0 0 24 24" fill="currentColor">
-            <path
-              d="m12 2.5 2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3.1-5.8 3.1 1.1-6.5-4.7-4.6 6.5-.9L12 2.5Z"
-            />
-          </svg>
-          <div>
-            <span class="capacity-completed-label">COMPLETED</span>
+          <span class="capacity-completed-label">COMPLETED</span>
+          <div class="capacity-completed-total">
+            <svg class="completed-star" aria-hidden="true" viewBox="0 0 24 24" fill="currentColor">
+              <path
+                d="m12 2.5 2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3.1-5.8 3.1 1.1-6.5-4.7-4.6 6.5-.9L12 2.5Z"
+              />
+            </svg>
             <strong>{{ completedQuests.length }}</strong>
           </div>
         </div>
