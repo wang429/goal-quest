@@ -22,6 +22,8 @@ export interface Quest {
   parentId: string | null
   prerequisiteIds: string[]
   status: QuestStatus
+  description?: string
+  notes?: string
   dueDate?: string
   manualProgress?: number
   checklist: ChecklistItem[]
@@ -68,7 +70,10 @@ export interface QuestValidationIssue {
   relatedId?: string
 }
 
-export function getQuestProgress(questId: string, quests: readonly Quest[]): QuestProgress[] | undefined {
+export function getQuestProgress(
+  questId: string,
+  quests: readonly Quest[],
+): QuestProgress[] | undefined {
   const quest = quests.find((candidate) => candidate.id === questId)
   if (!quest) return undefined
 
@@ -135,7 +140,8 @@ export function getActivationAvailability(
 
   if (
     quest.type === 'major' &&
-    activeQuests.filter((candidate) => candidate.type === 'major').length >= QUEST_LIMITS.activeMajor
+    activeQuests.filter((candidate) => candidate.type === 'major').length >=
+      QUEST_LIMITS.activeMajor
   ) {
     return { canActivate: false, reason: 'major-limit' }
   }
@@ -202,10 +208,10 @@ export function validateQuestCollection(quests: readonly Quest[]): QuestValidati
     }
   }
 
-  issues.push(...findCycleIssues(quests, (quest) => quest.parentId ? [quest.parentId] : [], 'parent-cycle'))
   issues.push(
-    ...findCycleIssues(quests, (quest) => quest.prerequisiteIds, 'prerequisite-cycle'),
+    ...findCycleIssues(quests, (quest) => (quest.parentId ? [quest.parentId] : []), 'parent-cycle'),
   )
+  issues.push(...findCycleIssues(quests, (quest) => quest.prerequisiteIds, 'prerequisite-cycle'))
 
   return issues
 }

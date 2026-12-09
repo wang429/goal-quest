@@ -21,6 +21,8 @@ export interface NewQuest {
   size: QuestSize
   parentId: string | null
   prerequisiteIds: string[]
+  description?: string
+  notes?: string
   dueDate?: string
   checklistTitles: string[]
   manualProgress?: number
@@ -65,6 +67,8 @@ export function useQuests() {
     }
 
     const now = new Date().toISOString()
+    const description = input.description?.trim()
+    const notes = input.notes?.trim()
     const quest: Quest = {
       id: crypto.randomUUID(),
       title: input.title.trim(),
@@ -73,6 +77,8 @@ export function useQuests() {
       parentId: input.parentId,
       prerequisiteIds: [...input.prerequisiteIds],
       status: 'planned',
+      ...(description ? { description } : {}),
+      ...(notes ? { notes } : {}),
       ...(input.dueDate ? { dueDate: input.dueDate } : {}),
       ...(input.manualProgress !== undefined ? { manualProgress: input.manualProgress } : {}),
       checklist: input.checklistTitles
@@ -113,6 +119,8 @@ export function useQuests() {
     }
 
     const checklistTitles = input.checklistTitles.map((title) => title.trim()).filter(Boolean)
+    const description = input.description?.trim()
+    const notes = input.notes?.trim()
     const hasChildren = quests.value.some((candidate) => candidate.parentId === questId)
     if (
       checklistTitles.length === 0 &&
@@ -145,10 +153,14 @@ export function useQuests() {
       size: input.size,
       parentId: input.parentId,
       prerequisiteIds: [...input.prerequisiteIds],
+      ...(input.description === undefined || !description ? {} : { description }),
+      ...(input.notes === undefined || !notes ? {} : { notes }),
       ...(input.dueDate ? { dueDate: input.dueDate } : {}),
       checklist,
       updatedAt: new Date().toISOString(),
     }
+    if (input.description !== undefined && !description) delete updatedQuest.description
+    if (input.notes !== undefined && !notes) delete updatedQuest.notes
     if (!input.dueDate) delete updatedQuest.dueDate
     if (checklist.length > 0) {
       delete updatedQuest.manualProgress
@@ -160,6 +172,24 @@ export function useQuests() {
     } else {
       updatedQuest.manualProgress = input.manualProgress
     }
+
+    return persist(
+      quests.value.map((candidate) => (candidate.id === questId ? updatedQuest : candidate)),
+    )
+  }
+
+  function updateQuestNotes(questId: string, notes: string): boolean {
+    if (!isReady.value) return false
+    const quest = quests.value.find((candidate) => candidate.id === questId)
+    if (!quest) {
+      error.value = 'This quest could not be found.'
+      return false
+    }
+
+    const updatedQuest = { ...quest, updatedAt: new Date().toISOString() }
+    const trimmedNotes = notes.trim()
+    if (trimmedNotes) updatedQuest.notes = trimmedNotes
+    else delete updatedQuest.notes
 
     return persist(
       quests.value.map((candidate) => (candidate.id === questId ? updatedQuest : candidate)),
@@ -320,6 +350,7 @@ export function useQuests() {
     isReady,
     createQuest,
     updateQuest,
+    updateQuestNotes,
     deleteQuest,
     setQuestStatus,
     moveQuest,

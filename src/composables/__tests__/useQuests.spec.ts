@@ -40,6 +40,8 @@ describe('useQuests', () => {
         size: 'large',
         parentId: null,
         prerequisiteIds: [],
+        description: '  A goal worth pursuing  ',
+        notes: '  First note  ',
         checklistTitles: ['Choose a book'],
       }),
     ).toBe(true)
@@ -47,6 +49,8 @@ describe('useQuests', () => {
       id: 'quest-1',
       title: 'Read more',
       status: 'planned',
+      description: 'A goal worth pursuing',
+      notes: 'First note',
       checklist: [{ id: 'item-1', title: 'Choose a book', completed: false }],
     })
     expect(useQuests().quests.value).toEqual(store.quests.value)
@@ -151,6 +155,8 @@ describe('useQuests', () => {
       title: 'Read',
       type: 'side',
       status: 'active',
+      description: 'Old description',
+      notes: 'Old notes',
       dueDate: '2026-01-15',
       manualProgress: 20,
       checklist: [{ id: 'item-1', title: 'Choose a book', completed: true }],
@@ -168,6 +174,8 @@ describe('useQuests', () => {
         size: 'large',
         parentId: null,
         prerequisiteIds: [],
+        description: '  A more helpful description  ',
+        notes: '  Progress note  ',
         dueDate: '2026-02-01',
         checklistTitles: ['Choose a book'],
       }),
@@ -179,11 +187,45 @@ describe('useQuests', () => {
       type: 'main',
       size: 'large',
       status: 'active',
+      description: 'A more helpful description',
+      notes: 'Progress note',
       dueDate: '2026-02-01',
       checklist: [{ id: 'item-1', title: 'Choose a book', completed: true }],
     })
     expect(store.quests.value[0]?.manualProgress).toBeUndefined()
     expect(useQuests().quests.value).toEqual(store.quests.value)
+  })
+
+  it('updates notes separately without changing other quest fields', () => {
+    const originalQuest = makeQuest({
+      id: 'quest-1',
+      title: 'Keep this quest',
+      status: 'active',
+      description: 'Quest context',
+      notes: 'Previous note',
+      dueDate: '2026-02-01',
+    })
+    browserStorage.setItem(
+      'goal-quest:data',
+      JSON.stringify({ version: 1, quests: [originalQuest] }),
+    )
+    const store = useQuests()
+
+    expect(store.updateQuestNotes('quest-1', '  A new note  ')).toBe(true)
+    expect(store.quests.value[0]).toMatchObject({
+      title: 'Keep this quest',
+      status: 'active',
+      description: 'Quest context',
+      notes: 'A new note',
+      dueDate: '2026-02-01',
+    })
+
+    expect(store.updateQuestNotes('quest-1', '   ')).toBe(true)
+    expect(store.quests.value[0]?.notes).toBeUndefined()
+    expect(store.quests.value[0]?.description).toBe('Quest context')
+    expect(useQuests().quests.value[0]?.notes).toBeUndefined()
+    expect(store.updateQuestNotes('missing-quest', 'A note')).toBe(false)
+    expect(store.error.value).toBe('This quest could not be found.')
   })
 
   it('does not save an edit with a blank title', () => {

@@ -27,6 +27,7 @@ const {
   isReady,
   createQuest,
   updateQuest,
+  updateQuestNotes,
   deleteQuest,
   setQuestStatus,
   moveQuest,
@@ -50,6 +51,8 @@ const form = reactive({
   size: 'small' as QuestSize,
   parentId: '',
   prerequisiteIds: [] as string[],
+  description: '',
+  notes: '',
   dueDate: '',
   checklistText: '',
   manualProgress: '',
@@ -60,12 +63,19 @@ const questDialogOpen = ref(false)
 const questDialog = ref<HTMLDialogElement | null>(null)
 const questTitleInput = ref<HTMLInputElement | null>(null)
 const questDialogTrigger = ref<HTMLButtonElement | null>(null)
+const notesDialogOpen = ref(false)
+const notesDialog = ref<HTMLDialogElement | null>(null)
+const notesTextarea = ref<HTMLTextAreaElement | null>(null)
+const notesDialogTrigger = ref<HTMLButtonElement | null>(null)
+const notesQuestId = ref<string | null>(null)
+const notesText = ref('')
 const deleteTargetQuestId = ref<string | null>(null)
 const deleteStrategy = ref<DeleteStrategy>('promote')
 const deleteTrigger = ref<HTMLButtonElement | null>(null)
 const deleteCancelButton = ref<HTMLButtonElement | null>(null)
 const deleteDialog = ref<HTMLElement | null>(null)
 const activeQuests = computed(() => quests.value.filter((quest) => quest.status === 'active'))
+const completedQuests = computed(() => quests.value.filter((quest) => quest.status === 'completed'))
 const statusOptions: QuestStatus[] = ['active', 'planned', 'completed', 'archived']
 const typeOptions: QuestType[] = ['main', 'major', 'side']
 const expandedStatusGroups = ref<Set<QuestStatus>>(new Set(['active']))
@@ -81,6 +91,7 @@ const dragHoverTarget = ref<DragHoverTarget | null>(null)
 const deleteTargetQuest = computed(() =>
   quests.value.find((quest) => quest.id === deleteTargetQuestId.value),
 )
+const notesQuest = computed(() => quests.value.find((quest) => quest.id === notesQuestId.value))
 const deleteSubquestCount = computed(() =>
   deleteTargetQuestId.value ? descendantCount(deleteTargetQuestId.value) : 0,
 )
@@ -112,6 +123,14 @@ watch(questDialogOpen, async (isOpen) => {
   if (!questDialog.value) return
   if (!questDialog.value.open) questDialog.value.showModal()
   questTitleInput.value?.focus()
+})
+
+watch(notesDialogOpen, async (isOpen) => {
+  if (!isOpen) return
+  await nextTick()
+  if (!notesDialog.value) return
+  if (!notesDialog.value.open) notesDialog.value.showModal()
+  notesTextarea.value?.focus()
 })
 
 onMounted(() => {
@@ -266,6 +285,8 @@ function submitQuest(): void {
     size: form.size,
     parentId: form.parentId || null,
     prerequisiteIds: [...form.prerequisiteIds],
+    description: form.description,
+    notes: form.notes,
     ...(form.dueDate ? { dueDate: form.dueDate } : {}),
     checklistTitles: checklistTitles.value,
     ...(editingQuestId.value &&
@@ -426,6 +447,8 @@ function resetForm(): void {
   form.size = 'small'
   form.parentId = ''
   form.prerequisiteIds = []
+  form.description = ''
+  form.notes = ''
   form.dueDate = ''
   form.checklistText = ''
   form.manualProgress = ''
@@ -450,10 +473,22 @@ function openEditDialog(quest: Quest, event: MouseEvent): void {
   form.size = quest.size
   form.parentId = quest.parentId ?? ''
   form.prerequisiteIds = [...quest.prerequisiteIds]
+  form.description = quest.description ?? ''
+  form.notes = quest.notes ?? ''
   form.dueDate = quest.dueDate ?? ''
   form.checklistText = quest.checklist.map((item) => item.title).join('\n')
   form.manualProgress = quest.manualProgress === undefined ? '' : String(quest.manualProgress)
   questDialogOpen.value = true
+}
+
+function openNotesDialog(quest: Quest, event: MouseEvent): void {
+  if (!isReady.value) return
+  if (event.currentTarget instanceof HTMLButtonElement) {
+    notesDialogTrigger.value = event.currentTarget
+  }
+  notesQuestId.value = quest.id
+  notesText.value = quest.notes ?? ''
+  notesDialogOpen.value = true
 }
 
 function finishQuestDialogClose(): void {
@@ -472,10 +507,37 @@ function finishQuestDialogClose(): void {
   })
 }
 
+function finishNotesDialogClose(): void {
+  const trigger = notesDialogTrigger.value
+  const shouldRestoreFocus =
+    notesDialogOpen.value || notesQuestId.value !== null || trigger !== null
+  if (!shouldRestoreFocus) return
+
+  notesDialogOpen.value = false
+  notesQuestId.value = null
+  notesText.value = ''
+  notesDialogTrigger.value = null
+  void nextTick(() => {
+    if (trigger?.isConnected) trigger.focus()
+    else document.getElementById('quests-heading')?.focus()
+  })
+}
+
 function closeQuestDialog(): void {
   if (!questDialogOpen.value) return
   if (questDialog.value?.open) questDialog.value.close()
   finishQuestDialogClose()
+}
+
+function closeNotesDialog(): void {
+  if (!notesDialogOpen.value) return
+  if (notesDialog.value?.open) notesDialog.value.close()
+  finishNotesDialogClose()
+}
+
+function submitNotes(): void {
+  if (!notesQuestId.value) return
+  if (updateQuestNotes(notesQuestId.value, notesText.value)) closeNotesDialog()
 }
 
 function parentOptions(): Quest[] {
@@ -655,6 +717,17 @@ function displayStatus(status: Quest['status']): string {
           <span>Main {{ activeQuests.filter((quest) => quest.type === 'main').length }}/1</span>
           <span>Major {{ activeQuests.filter((quest) => quest.type === 'major').length }}/3</span>
         </div>
+        <div class="capacity-completed" aria-label="Completed quests">
+          <svg class="completed-star" aria-hidden="true" viewBox="0 0 24 24" fill="currentColor">
+            <path
+              d="m12 2.5 2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3.1-5.8 3.1 1.1-6.5-4.7-4.6 6.5-.9L12 2.5Z"
+            />
+          </svg>
+          <div>
+            <span class="capacity-completed-label">COMPLETED</span>
+            <strong>{{ completedQuests.length }}</strong>
+          </div>
+        </div>
       </section>
 
       <div class="workspace">
@@ -774,9 +847,7 @@ function displayStatus(status: Quest['status']): string {
                 <span class="quest-group-title" role="heading" aria-level="3">
                   {{ displayStatus(group.status) }}
                 </span>
-                <span class="quest-group-count"
-                  >{{ group.rows.length }} matching · {{ group.total }} total</span
-                >
+                <span class="quest-group-count">{{ group.rows.length }}</span>
                 <span
                   v-if="
                     dragHoverTarget?.kind === 'status' && dragHoverTarget.status === group.status
@@ -829,29 +900,48 @@ function displayStatus(status: Quest['status']): string {
                         <span class="status-label">{{ displayStatus(quest.status) }}</span>
                       </div>
                       <h3>{{ quest.title }}</h3>
+                      <p v-if="quest.description" class="quest-description">
+                        {{ quest.description }}
+                      </p>
                     </div>
                     <div class="quest-card-tools">
-                      <button
-                        class="button button-secondary icon-button"
-                        type="button"
-                        :aria-label="`Edit ${quest.title}`"
-                        title="Edit quest"
-                        :disabled="!isReady || editingQuestId !== null"
-                        @click="openEditDialog(quest, $event)"
-                      >
-                        <svg
-                          aria-hidden="true"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          stroke-linecap="round"
-                          stroke-linejoin="round"
-                          stroke-width="1.8"
+                      <div class="quest-card-quick-actions">
+                        <button
+                          class="button button-secondary icon-button"
+                          type="button"
+                          :aria-label="`Edit ${quest.title}`"
+                          title="Edit quest"
+                          :disabled="!isReady || editingQuestId !== null"
+                          @click="openEditDialog(quest, $event)"
                         >
-                          <path d="M12 20h9" />
-                          <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z" />
-                        </svg>
-                      </button>
+                          <svg
+                            aria-hidden="true"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                            stroke-width="1.8"
+                          >
+                            <path d="M12 20h9" />
+                            <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z" />
+                          </svg>
+                        </button>
+                        <button
+                          class="button button-quiet notes-button"
+                          type="button"
+                          :aria-label="
+                            quest.notes
+                              ? `Edit notes for ${quest.title}`
+                              : `Add notes for ${quest.title}`
+                          "
+                          :title="quest.notes ? 'Edit notes' : 'Add note'"
+                          :disabled="!isReady || editingQuestId !== null"
+                          @click="openNotesDialog(quest, $event)"
+                        >
+                          {{ quest.notes ? 'Notes' : 'Add note' }}
+                        </button>
+                      </div>
                       <time v-if="quest.dueDate" class="due-date" :datetime="quest.dueDate">
                         Due {{ quest.dueDate }}
                       </time>
@@ -1025,6 +1115,17 @@ function displayStatus(status: Quest['status']): string {
           :disabled="!isReady"
         />
 
+        <label for="quest-description">
+          Description <span class="optional">(optional)</span>
+        </label>
+        <textarea
+          id="quest-description"
+          v-model="form.description"
+          rows="3"
+          placeholder="Add context for this quest"
+          :disabled="!isReady"
+        />
+
         <div class="form-row">
           <div>
             <label for="quest-type">Type</label>
@@ -1090,6 +1191,15 @@ function displayStatus(status: Quest['status']): string {
           :disabled="!isReady"
         />
 
+        <label for="quest-notes">Notes <span class="optional">(optional)</span></label>
+        <textarea
+          id="quest-notes"
+          v-model="form.notes"
+          rows="3"
+          placeholder="Keep notes for this quest"
+          :disabled="!isReady"
+        />
+
         <template
           v-if="editingQuestId && checklistTitles.length === 0 && !hasChildren(editingQuestId)"
         >
@@ -1123,6 +1233,49 @@ function displayStatus(status: Quest['status']): string {
               : "New quests start planned. Activate them when you're ready."
           }}
         </p>
+      </form>
+    </dialog>
+
+    <dialog
+      ref="notesDialog"
+      class="quest-dialog notes-dialog"
+      aria-labelledby="notes-dialog-title"
+      @cancel.prevent="closeNotesDialog"
+      @close="finishNotesDialogClose"
+    >
+      <div class="quest-dialog-heading">
+        <div>
+          <p class="eyebrow">QUEST NOTES</p>
+          <h2 id="notes-dialog-title">Notes for {{ notesQuest?.title ?? 'quest' }}</h2>
+        </div>
+        <button
+          class="button button-secondary"
+          type="button"
+          aria-label="Close notes"
+          @click="closeNotesDialog"
+        >
+          ×
+        </button>
+      </div>
+      <form class="quest-form" @submit.prevent="submitNotes">
+        <label for="quick-notes">Notes</label>
+        <textarea
+          id="quick-notes"
+          ref="notesTextarea"
+          v-model="notesText"
+          rows="8"
+          placeholder="Keep notes for this quest"
+          :disabled="!isReady"
+        />
+        <div v-if="error" class="notice" role="alert">{{ error }}</div>
+        <div class="form-actions">
+          <button class="button button-primary" type="submit" :disabled="!isReady">
+            Save notes
+          </button>
+          <button class="button button-secondary" type="button" @click="closeNotesDialog">
+            Cancel
+          </button>
+        </div>
       </form>
     </dialog>
 

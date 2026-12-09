@@ -79,6 +79,93 @@ describe('App feedback links', () => {
     })
   })
 
+  it('previews quest descriptions on cards and edits notes in the quest dialog', async () => {
+    saveQuests(window.localStorage, [
+      makeQuest({
+        id: 'quest-1',
+        title: 'Quest',
+        status: 'active',
+        description: 'A little context for this quest',
+        notes: 'An update kept off the card',
+      }),
+    ])
+    const wrapper = mount(App)
+    const card = wrapper.get('.quest-card')
+
+    expect(card.get('.quest-description').text()).toBe('A little context for this quest')
+    expect(card.text()).not.toContain('An update kept off the card')
+
+    await wrapper.get('[aria-label="Edit Quest"]').trigger('click')
+    expect((wrapper.get('#quest-description').element as HTMLTextAreaElement).value).toBe(
+      'A little context for this quest',
+    )
+    expect((wrapper.get('#quest-notes').element as HTMLTextAreaElement).value).toBe(
+      'An update kept off the card',
+    )
+
+    await wrapper.get('#quest-description').setValue('Updated context')
+    await wrapper.get('#quest-notes').setValue('A newer update')
+    await wrapper.get('.quest-form').trigger('submit')
+
+    expect(card.get('.quest-description').text()).toBe('Updated context')
+    expect(card.text()).not.toContain('A newer update')
+    expect(
+      JSON.parse(window.localStorage.getItem('goal-quest:data') ?? '{}').quests[0],
+    ).toMatchObject({
+      description: 'Updated context',
+      notes: 'A newer update',
+    })
+
+    await wrapper.get('[aria-label="Edit Quest"]').trigger('click')
+    await wrapper.get('#quest-description').setValue('')
+    await wrapper.get('#quest-notes').setValue('')
+    await wrapper.get('.quest-form').trigger('submit')
+
+    expect(card.find('.quest-description').exists()).toBe(false)
+    const savedQuest = JSON.parse(window.localStorage.getItem('goal-quest:data') ?? '{}').quests[0]
+    expect(savedQuest).not.toHaveProperty('description')
+    expect(savedQuest).not.toHaveProperty('notes')
+  })
+
+  it('updates notes in a focused dialog without changing other quest details', async () => {
+    saveQuests(window.localStorage, [
+      makeQuest({
+        id: 'quest-1',
+        title: 'Quest',
+        status: 'active',
+        description: 'Quest context',
+        notes: 'Previous note',
+        dueDate: '2026-02-01',
+      }),
+    ])
+    const wrapper = mount(App)
+
+    await wrapper.get('[aria-label="Edit notes for Quest"]').trigger('click')
+    const notesDialog = wrapper.get('.notes-dialog')
+    expect(notesDialog.get('h2').text()).toBe('Notes for Quest')
+    expect(notesDialog.find('#quest-title').exists()).toBe(false)
+    expect((notesDialog.get('#quick-notes').element as HTMLTextAreaElement).value).toBe(
+      'Previous note',
+    )
+
+    await notesDialog.get('#quick-notes').setValue('Updated note')
+    await notesDialog.get('.quest-form').trigger('submit')
+
+    expect(notesDialog.attributes('open')).toBeUndefined()
+    expect(wrapper.get('[aria-label="Edit notes for Quest"]').text()).toBe('Notes')
+    const savedQuest = JSON.parse(window.localStorage.getItem('goal-quest:data') ?? '{}').quests[0]
+    expect(savedQuest).toMatchObject({
+      title: 'Quest',
+      status: 'active',
+      description: 'Quest context',
+      notes: 'Updated note',
+      dueDate: '2026-02-01',
+    })
+
+    await wrapper.get('[aria-label="Edit Quest"]').trigger('click')
+    expect((wrapper.get('#quest-notes').element as HTMLTextAreaElement).value).toBe('Updated note')
+  })
+
   it('opens the new quest dialog from the section button and creates a quest', async () => {
     const wrapper = mount(App)
 
@@ -136,6 +223,7 @@ describe('App feedback links', () => {
     saveQuests(window.localStorage, [
       makeQuest({ id: 'archived', title: 'Archived quest', status: 'archived' }),
       makeQuest({ id: 'active', title: 'Active quest', status: 'active' }),
+      makeQuest({ id: 'completed', title: 'Completed quest', status: 'completed' }),
       makeQuest({ id: 'planned', title: 'Planned quest', status: 'planned' }),
     ])
     const wrapper = mount(App)
@@ -154,6 +242,14 @@ describe('App feedback links', () => {
     ])
     expect(wrapper.get('#status-group-active').element).toHaveProperty('open', true)
     expect(wrapper.get('#status-group-planned').element).toHaveProperty('open', false)
+    expect(wrapper.get('.capacity-completed').attributes('aria-label')).toBe('Completed quests')
+    expect(wrapper.get('.capacity-completed strong').text()).toBe('1')
+    expect(wrapper.findAll('.quest-group-count').map((count) => count.text())).toEqual([
+      '1',
+      '1',
+      '1',
+      '1',
+    ])
   })
 
   it('keeps status groups independently collapsible', async () => {

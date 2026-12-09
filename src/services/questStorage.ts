@@ -117,6 +117,8 @@ function isQuest(value: unknown): value is Quest {
       value.status === 'active' ||
       value.status === 'completed' ||
       value.status === 'archived') &&
+    (value.description === undefined || typeof value.description === 'string') &&
+    (value.notes === undefined || typeof value.notes === 'string') &&
     (value.dueDate === undefined || typeof value.dueDate === 'string') &&
     (value.manualProgress === undefined || typeof value.manualProgress === 'number') &&
     Array.isArray(value.checklist) &&

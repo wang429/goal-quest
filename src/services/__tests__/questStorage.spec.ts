@@ -28,6 +28,23 @@ describe('questStorage', () => {
     expect(loadQuests(storage)).toEqual(quests)
   })
 
+  it('accepts optional text fields and rejects non-string values', () => {
+    const storage = new MemoryStorage()
+    const quest = makeQuest({ description: 'Quest context', notes: 'A progress note' })
+    saveQuests(storage, [quest])
+    expect(loadQuests(storage)).toEqual([quest])
+
+    for (const field of ['description', 'notes'] as const) {
+      storage.setItem(
+        'goal-quest:data',
+        JSON.stringify({ version: 1, quests: [{ ...makeQuest(), [field]: 42 }] }),
+      )
+      expect(() => loadQuests(storage)).toThrowError(
+        expect.objectContaining({ code: 'invalid-data' }),
+      )
+    }
+  })
+
   it('reports corrupt JSON without replacing it with empty data', () => {
     const storage = new MemoryStorage()
     storage.setItem('goal-quest:data', '{')
@@ -75,8 +92,8 @@ describe('questStorage', () => {
   })
 
   it('rejects invalid data before saving', () => {
-    expect(() => saveQuests(new MemoryStorage(), [makeQuest({ manualProgress: 120 })])).toThrowError(
-      QuestStorageError,
-    )
+    expect(() =>
+      saveQuests(new MemoryStorage(), [makeQuest({ manualProgress: 120 })]),
+    ).toThrowError(QuestStorageError)
   })
 })
