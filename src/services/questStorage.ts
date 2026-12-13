@@ -43,6 +43,10 @@ export function loadQuests(storage: Pick<Storage, 'getItem'>): Quest[] {
 
   if (serialized === null) return []
 
+  return parseQuestData(serialized)
+}
+
+export function parseQuestData(serialized: string): Quest[] {
   let value: unknown
   try {
     value = JSON.parse(serialized)
@@ -75,18 +79,25 @@ export function loadQuests(storage: Pick<Storage, 'getItem'>): Quest[] {
   return quests
 }
 
-export function saveQuests(storage: Pick<Storage, 'setItem'>, quests: readonly Quest[]): void {
+export function serializeQuestData(quests: readonly Quest[]): string {
+  return serializeQuests(quests, 'Quest data is invalid and could not be exported.')
+}
+
+function serializeQuests(quests: readonly Quest[], invalidDataMessage: string): string {
   const issues = validateQuestCollection(quests)
   if (issues.length > 0 || !quests.every(isQuest)) {
-    throw new QuestStorageError('invalid-data', 'Quest data is invalid and was not saved.')
+    throw new QuestStorageError('invalid-data', invalidDataMessage)
   }
 
-  let serialized: string
   try {
-    serialized = JSON.stringify({ version: STORAGE_VERSION, quests })
+    return JSON.stringify({ version: STORAGE_VERSION, quests }, null, 2)
   } catch {
     throw new QuestStorageError('invalid-data', 'Quest data could not be serialized.')
   }
+}
+
+export function saveQuests(storage: Pick<Storage, 'setItem'>, quests: readonly Quest[]): void {
+  const serialized = serializeQuests(quests, 'Quest data is invalid and was not saved.')
 
   try {
     storage.setItem(STORAGE_KEY, serialized)

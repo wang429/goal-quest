@@ -296,6 +296,11 @@ export function useQuests() {
     return persist(nextQuests)
   }
 
+  function replaceQuests(nextQuests: Quest[]): boolean {
+    if (!isReady.value) return false
+    return persist(nextQuests)
+  }
+
   function canActivateQuest(questId: string): boolean {
     const availability = getActivationAvailability(questId, quests.value)
     if (!availability.canActivate) {
@@ -372,6 +377,7 @@ export function useQuests() {
     deleteQuest,
     setQuestStatus,
     moveQuest,
+    replaceQuests,
     toggleChecklistItem,
     setManualProgress,
   }

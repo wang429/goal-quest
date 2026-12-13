@@ -56,6 +56,25 @@ describe('useQuests', () => {
     expect(useQuests().quests.value).toEqual(store.quests.value)
   })
 
+  it('replaces quests from a validated backup without changing saved data on failure', () => {
+    const originalQuest = makeQuest({ id: 'existing', title: 'Existing quest' })
+    browserStorage.setItem(
+      'goal-quest:data',
+      JSON.stringify({ version: 1, quests: [originalQuest] }),
+    )
+    const store = useQuests()
+    const restoredQuest = makeQuest({ id: 'restored', title: 'Restored quest' })
+
+    expect(store.replaceQuests([restoredQuest])).toBe(true)
+    expect(store.quests.value).toEqual([restoredQuest])
+    expect(useQuests().quests.value).toEqual([restoredQuest])
+
+    expect(store.replaceQuests([{ ...restoredQuest, manualProgress: 120 }])).toBe(false)
+    expect(store.quests.value).toEqual([restoredQuest])
+    expect(useQuests().quests.value).toEqual([restoredQuest])
+    expect(store.error.value).toBe('Quest data is invalid and was not saved.')
+  })
+
   it('preserves active dependent quests and reports reopened prerequisites', () => {
     const store = useQuests()
     store.createQuest({

@@ -10,6 +10,7 @@ import {
   type QuestStatus,
   type QuestType,
 } from './domain/quest'
+import { parseQuestData, QuestStorageError, serializeQuestData } from './services/questStorage'
 import {
   useQuests,
   type DeleteStrategy,
@@ -33,6 +34,7 @@ const {
   deleteQuest,
   setQuestStatus,
   moveQuest,
+  replaceQuests,
   toggleChecklistItem,
   setManualProgress,
 } = useQuests()
@@ -72,6 +74,12 @@ const notesTextarea = ref<HTMLTextAreaElement | null>(null)
 const notesDialogTrigger = ref<HTMLButtonElement | null>(null)
 const notesQuestId = ref<string | null>(null)
 const notesText = ref('')
+const backupFileInput = ref<HTMLInputElement | null>(null)
+const restoreDialog = ref<HTMLDialogElement | null>(null)
+const restoreCancelButton = ref<HTMLButtonElement | null>(null)
+const restoreDialogTrigger = ref<HTMLButtonElement | null>(null)
+const restoreDialogOpen = ref(false)
+const pendingRestore = ref<{ filename: string; quests: Quest[] } | null>(null)
 const deleteTargetQuestId = ref<string | null>(null)
 const deleteStrategy = ref<DeleteStrategy>('promote')
 const deleteTrigger = ref<HTMLButtonElement | null>(null)
@@ -142,6 +150,14 @@ watch(notesDialogOpen, async (isOpen) => {
   if (!notesDialog.value) return
   if (!notesDialog.value.open) notesDialog.value.showModal()
   notesTextarea.value?.focus()
+})
+
+watch(restoreDialogOpen, async (isOpen) => {
+  if (!isOpen) return
+  await nextTick()
+  if (!restoreDialog.value) return
+  if (!restoreDialog.value.open) restoreDialog.value.showModal()
+  restoreCancelButton.value?.focus()
 })
 
 watch(
@@ -616,6 +632,70 @@ function submitNotes(): void {
   if (updateQuestNotes(notesQuestId.value, notesText.value)) closeNotesDialog()
 }
 
+function openBackupPicker(event: MouseEvent): void {
+  if (event.currentTarget instanceof HTMLButtonElement) {
+    restoreDialogTrigger.value = event.currentTarget
+  }
+  backupFileInput.value?.click()
+}
+
+function exportBackup(): void {
+  let objectUrl: string | null = null
+  try {
+    const serialized = serializeQuestData(quests.value)
+    const blob = new Blob([serialized], { type: 'application/json' })
+    objectUrl = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = objectUrl
+    link.download = `goal-quest-backup-${new Date().toISOString().slice(0, 10)}.json`
+    link.click()
+    error.value = null
+  } catch {
+    error.value = 'Could not create or download the quest backup.'
+  } finally {
+    if (objectUrl) URL.revokeObjectURL(objectUrl)
+  }
+}
+
+async function selectBackupFile(event: Event): Promise<void> {
+  const input = event.currentTarget
+  if (!(input instanceof HTMLInputElement)) return
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+
+  try {
+    const backupQuests = parseQuestData(await file.text())
+    pendingRestore.value = { filename: file.name, quests: backupQuests }
+    error.value = null
+    restoreDialogOpen.value = true
+  } catch (caught) {
+    error.value =
+      caught instanceof QuestStorageError
+        ? caught.message
+        : 'Could not read the selected quest backup file.'
+  }
+}
+
+function closeRestoreDialog(): void {
+  if (restoreDialog.value?.open) restoreDialog.value.close()
+  finishRestoreDialogClose()
+}
+
+function finishRestoreDialogClose(): void {
+  restoreDialogOpen.value = false
+  pendingRestore.value = null
+  const trigger = restoreDialogTrigger.value
+  restoreDialogTrigger.value = null
+  if (trigger?.isConnected) void nextTick(() => trigger.focus())
+}
+
+function confirmRestore(): void {
+  const backup = pendingRestore.value
+  if (!backup || !replaceQuests(backup.quests)) return
+  closeRestoreDialog()
+}
+
 function parentOptions(): Quest[] {
   return quests.value.filter((candidate) => {
     if (candidate.id === editingQuestId.value) return false
@@ -869,6 +949,29 @@ function displayStatus(status: Quest['status']): string {
             </div>
             <div class="section-heading-actions">
               <span class="quest-total">{{ questRows.length }} of {{ quests.length }} total</span>
+              <button
+                class="button button-secondary"
+                type="button"
+                :disabled="!isReady"
+                @click="exportBackup"
+              >
+                Export backup
+              </button>
+              <button
+                class="button button-secondary"
+                type="button"
+                :disabled="!isReady"
+                @click="openBackupPicker"
+              >
+                Import backup
+              </button>
+              <input
+                ref="backupFileInput"
+                type="file"
+                accept=".json,application/json"
+                hidden
+                @change="selectBackupFile"
+              />
               <button
                 class="button button-primary"
                 type="button"
@@ -1496,6 +1599,49 @@ function displayStatus(status: Quest['status']): string {
           </button>
         </div>
       </form>
+    </dialog>
+
+    <dialog
+      ref="restoreDialog"
+      class="quest-dialog restore-dialog"
+      aria-labelledby="restore-dialog-title"
+      @cancel.prevent="closeRestoreDialog"
+      @close="finishRestoreDialogClose"
+    >
+      <div class="quest-dialog-heading">
+        <div>
+          <p class="eyebrow">RESTORE A BACKUP</p>
+          <h2 id="restore-dialog-title">Replace your quests?</h2>
+        </div>
+        <button
+          class="button button-secondary"
+          type="button"
+          aria-label="Close restore dialog"
+          @click="closeRestoreDialog"
+        >
+          ×
+        </button>
+      </div>
+      <p>
+        <strong>{{ pendingRestore?.filename }}</strong> contains
+        {{ pendingRestore?.quests.length ?? 0 }}
+        {{ pendingRestore?.quests.length === 1 ? 'quest' : 'quests' }}. Restoring it will replace
+        all quests currently saved in this browser.
+      </p>
+      <div v-if="error" class="notice" role="alert">{{ error }}</div>
+      <div class="dialog-actions">
+        <button
+          ref="restoreCancelButton"
+          class="button button-secondary"
+          type="button"
+          @click="closeRestoreDialog"
+        >
+          Cancel
+        </button>
+        <button class="button button-danger" type="button" @click="confirmRestore">
+          Replace quests
+        </button>
+      </div>
     </dialog>
 
     <div

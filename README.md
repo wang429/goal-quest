@@ -15,8 +15,9 @@ Goal Quest is a personal, local-first goals tracker. Organize goals as Main, Maj
 - In Edit mode, reorder quests with drag-and-drop or move buttons. Drop a quest in another status group to change its status; activation limits and prerequisites still apply. Manual ordering is saved with the local quest data.
 - Track checklist and direct-subquest completion separately, or set manual progress while editing a quest without either.
 - Save quest data in this browser using `localStorage`.
+- Export quests to a versioned JSON backup and restore a validated backup. Restoring replaces the current quest list after confirmation.
 
-Quest data is not sent to a server or synced between browsers. Clearing this site's browser data can remove saved quests. JSON backup and restore are not implemented yet.
+Quest data is not sent to a server or synced between browsers. Clearing this site's browser data can remove saved quests, so keep exported backups somewhere safe.
 
 ## Feedback
 

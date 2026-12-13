@@ -1,6 +1,6 @@
 import { mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeQuest } from '../domain/__tests__/questFixtures'
 import { saveQuests } from '../services/questStorage'
 import App from '../App.vue'
@@ -173,7 +173,11 @@ describe('App feedback links', () => {
   it('opens the new quest dialog from the section button and creates a quest', async () => {
     const wrapper = mount(App)
 
-    await wrapper.get('.section-heading-actions button').trigger('click')
+    const createButton = wrapper
+      .findAll('.section-heading-actions button')
+      .find((button) => button.text().includes('New quest'))
+    if (!createButton) throw new Error('Expected the new quest button.')
+    await createButton.trigger('click')
     expect(wrapper.get('.quest-dialog').attributes('open')).toBeDefined()
     expect(wrapper.get('.quest-dialog h2').text()).toBe('Create a quest')
 
@@ -182,6 +186,50 @@ describe('App feedback links', () => {
 
     expect(wrapper.get('article h3').text()).toBe('A fresh quest')
     expect(wrapper.get('.quest-dialog').attributes('open')).toBeUndefined()
+  })
+
+  it('requires confirmation before replacing quests from a backup', async () => {
+    const currentQuest = makeQuest({ id: 'current', title: 'Current quest' })
+    const restoredQuest = makeQuest({ id: 'restored', title: 'Restored quest' })
+    saveQuests(window.localStorage, [currentQuest])
+    const wrapper = mount(App)
+    const file = new File(
+      [JSON.stringify({ version: 1, quests: [restoredQuest] })],
+      'backup.json',
+      { type: 'application/json' },
+    )
+    Object.defineProperty(file, 'text', {
+      value: vi.fn().mockResolvedValue(JSON.stringify({ version: 1, quests: [restoredQuest] })),
+    })
+    const fileInput = wrapper.get('input[type="file"]').element as HTMLInputElement
+    Object.defineProperty(fileInput, 'files', { configurable: true, value: [file] })
+    const importButton = wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Import backup')
+    if (!importButton) throw new Error('Expected the import backup button.')
+
+    await importButton.trigger('click')
+    await fileInput.dispatchEvent(new Event('change'))
+    await vi.waitFor(() => expect(wrapper.get('.restore-dialog').attributes('open')).toBeDefined())
+
+    expect(wrapper.get('.restore-dialog').text()).toContain('will replace all quests')
+    expect(JSON.parse(window.localStorage.getItem('goal-quest:data') ?? '{}').quests).toEqual([
+      currentQuest,
+    ])
+    await wrapper.get('.restore-dialog .dialog-actions .button-secondary').trigger('click')
+    expect(JSON.parse(window.localStorage.getItem('goal-quest:data') ?? '{}').quests).toEqual([
+      currentQuest,
+    ])
+
+    Object.defineProperty(fileInput, 'files', { configurable: true, value: [file] })
+    await fileInput.dispatchEvent(new Event('change'))
+    await vi.waitFor(() => expect(wrapper.get('.restore-dialog').attributes('open')).toBeDefined())
+    await wrapper.get('.restore-dialog .button-danger').trigger('click')
+
+    expect(wrapper.get('.restore-dialog').attributes('open')).toBeUndefined()
+    expect(JSON.parse(window.localStorage.getItem('goal-quest:data') ?? '{}').quests).toEqual([
+      restoredQuest,
+    ])
   })
 
   it('updates eligible manual progress in view mode and retains the edit form control', async () => {

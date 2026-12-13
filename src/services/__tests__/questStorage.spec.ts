@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { makeQuest } from '../../domain/__tests__/questFixtures'
-import { QuestStorageError, loadQuests, saveQuests } from '../questStorage'
+import {
+  QuestStorageError,
+  loadQuests,
+  parseQuestData,
+  saveQuests,
+  serializeQuestData,
+} from '../questStorage'
 
 class MemoryStorage {
   private readonly values = new Map<string, string>()
@@ -26,6 +32,8 @@ describe('questStorage', () => {
     saveQuests(storage, quests)
 
     expect(loadQuests(storage)).toEqual(quests)
+    expect(parseQuestData(serializeQuestData(quests))).toEqual(quests)
+    expect(JSON.parse(serializeQuestData(quests))).toMatchObject({ version: 1, quests })
   })
 
   it('accepts optional text fields and rejects non-string values', () => {
@@ -61,6 +69,23 @@ describe('questStorage', () => {
     expect(() => loadQuests(storage)).toThrowError(
       expect.objectContaining({ code: 'unsupported-version' }),
     )
+  })
+
+  it('rejects malformed or inconsistent backup documents', () => {
+    expect(() => parseQuestData('{')).toThrowError(
+      expect.objectContaining({ code: 'invalid-json' }),
+    )
+    expect(() => parseQuestData(JSON.stringify({ version: 2, quests: [] }))).toThrowError(
+      expect.objectContaining({ code: 'unsupported-version' }),
+    )
+    expect(() =>
+      parseQuestData(
+        JSON.stringify({
+          version: 1,
+          quests: [makeQuest({ id: 'child', parentId: 'missing-parent' })],
+        }),
+      ),
+    ).toThrowError(expect.objectContaining({ code: 'invalid-data' }))
   })
 
   it('rejects structurally valid but inconsistent quest graphs', () => {
