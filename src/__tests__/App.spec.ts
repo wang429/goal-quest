@@ -637,4 +637,45 @@ describe('App feedback links', () => {
     expect(savedQuests.map((quest: { id: string }) => quest.id)).toEqual(['dependent'])
     expect(savedQuests[0]?.prerequisiteIds).toEqual([])
   })
+
+  it('nests multi-level active subquests inside their parent in the quest summary', () => {
+    saveQuests(window.localStorage, [
+      makeQuest({ id: 'main', title: 'Main Quest', type: 'main', status: 'active' }),
+      makeQuest({
+        id: 'child',
+        title: 'Child Quest',
+        type: 'side',
+        parentId: 'main',
+        status: 'active',
+      }),
+      makeQuest({
+        id: 'grandchild',
+        title: 'Grandchild Quest',
+        type: 'side',
+        parentId: 'child',
+        status: 'active',
+      }),
+      makeQuest({ id: 'other', title: 'Other Side Quest', type: 'side', status: 'active' }),
+      makeQuest({ id: 'planned', title: 'Planned Quest', type: 'side', status: 'planned' }),
+    ])
+    const wrapper = mount(App)
+
+    const mainCard = wrapper.get('.summary-column-main .summary-card')
+    expect(mainCard.get('.summary-card-title').text()).toBe('Main Quest')
+
+    const child = mainCard.get('.summary-child')
+    expect(child.get('.summary-child-title').text()).toBe('Child Quest')
+    expect(child.get('.summary-children-nested .summary-child .summary-child-title').text()).toBe(
+      'Grandchild Quest',
+    )
+
+    const sideColumnTitles = wrapper
+      .get('.summary-column-side')
+      .findAll('.summary-card-title')
+      .map((title) => title.text())
+    expect(sideColumnTitles).toEqual(['Other Side Quest'])
+    expect(
+      wrapper.findAll('.summary-card-title').map((title) => title.text()),
+    ).not.toContain('Planned Quest')
+  })
 })

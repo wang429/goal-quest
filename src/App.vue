@@ -17,6 +17,8 @@ import {
   type NewQuest,
   type QuestMovePosition,
 } from './composables/useQuests'
+import QuestSummaryNode from './components/QuestSummaryNode.vue'
+import type { SummaryEntry } from './components/summaryTypes'
 
 type DragHoverTarget =
   | { kind: 'card'; questId: string; position: QuestMovePosition }
@@ -246,6 +248,54 @@ const questGroups = computed(() => {
   })
 })
 const questRows = computed(() => questGroups.value.flatMap((group) => group.rows))
+
+const summaryColumns = computed(() => {
+  const activeQuestList = activeQuests.value
+  const activeIds = new Set(activeQuestList.map((quest) => quest.id))
+  const entriesById = new Map<string, SummaryEntry>()
+  for (const quest of activeQuestList) {
+    entriesById.set(quest.id, { quest, progress: summaryProgress(quest.id), children: [] })
+  }
+
+  function parentIdInCollection(quest: Quest): string | null {
+    if (!quest.parentId || !activeIds.has(quest.parentId)) return null
+    const visited = new Set<string>([quest.id])
+    let parentId: string | null = quest.parentId
+    while (parentId && activeIds.has(parentId)) {
+      if (visited.has(parentId)) return null
+      visited.add(parentId)
+      const parent = activeQuestList.find((candidate) => candidate.id === parentId)
+      parentId = parent?.parentId ?? null
+    }
+    return quest.parentId
+  }
+
+  const roots: SummaryEntry[] = []
+  for (const quest of activeQuestList) {
+    const entry = entriesById.get(quest.id)
+    if (!entry) continue
+    const parentId = parentIdInCollection(quest)
+    const parentEntry = parentId ? entriesById.get(parentId) : undefined
+    if (parentEntry) parentEntry.children.push(entry)
+    else roots.push(entry)
+  }
+
+  const entriesByType: Record<QuestType, SummaryEntry[]> = { main: [], major: [], side: [] }
+  for (const root of roots) entriesByType[root.quest.type].push(root)
+
+  return typeOptions.map((type) => ({
+    type,
+    label: displayType(type),
+    entries: entriesByType[type],
+  }))
+})
+
+function summaryProgress(questId: string): string | null {
+  const labels = (getQuestProgress(questId, quests.value) ?? [])
+    .map(progressText)
+    .filter((label): label is string => label !== null)
+  return labels.length ? labels.join(' · ') : null
+}
 
 async function toggleTypeFilterMenu(event: MouseEvent): Promise<void> {
   const menu = typeFilterMenu.value
@@ -910,32 +960,53 @@ function displayStatus(status: Quest['status']): string {
       </div>
 
       <section class="capacity-panel" aria-label="Active quest capacity">
-        <div class="capacity-summary">
-          <div class="capacity-active-count">
-            <span class="capacity-label">ACTIVE QUESTS</span>
-            <strong>{{ activeQuests.length }}<span> / 15</span></strong>
+        <div class="capacity-header">
+          <div class="capacity-summary">
+            <div class="capacity-active-count">
+              <span class="capacity-label">ACTIVE QUESTS</span>
+              <strong>{{ activeQuests.length }}<span> / 15</span></strong>
+            </div>
+            <div class="capacity-details">
+              <span>Main {{ activeQuests.filter((quest) => quest.type === 'main').length }}/1</span>
+              <span>Major {{ activeQuests.filter((quest) => quest.type === 'major').length }}/3</span>
+            </div>
           </div>
-          <div class="capacity-details">
-            <span>Main {{ activeQuests.filter((quest) => quest.type === 'main').length }}/1</span>
-            <span>Major {{ activeQuests.filter((quest) => quest.type === 'major').length }}/3</span>
+          <div class="capacity-completed" aria-label="Completed quests">
+            <span class="capacity-completed-label">COMPLETED</span>
+            <div class="capacity-completed-total">
+              <svg
+                class="completed-star"
+                :class="{ 'is-flashing': isCompletedStarFlashing }"
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                fill="currentColor"
+                @animationend="finishCompletedStarFlash"
+              >
+                <path
+                  d="m12 2.5 2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3.1-5.8 3.1 1.1-6.5-4.7-4.6 6.5-.9L12 2.5Z"
+                />
+              </svg>
+              <strong>{{ completedQuests.length }}</strong>
+            </div>
           </div>
         </div>
-        <div class="capacity-completed" aria-label="Completed quests">
-          <span class="capacity-completed-label">COMPLETED</span>
-          <div class="capacity-completed-total">
-            <svg
-              class="completed-star"
-              :class="{ 'is-flashing': isCompletedStarFlashing }"
-              aria-hidden="true"
-              viewBox="0 0 24 24"
-              fill="currentColor"
-              @animationend="finishCompletedStarFlash"
-            >
-              <path
-                d="m12 2.5 2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3.1-5.8 3.1 1.1-6.5-4.7-4.6 6.5-.9L12 2.5Z"
+
+        <div class="quest-summary" aria-label="Quest summary">
+          <div
+            v-for="column in summaryColumns"
+            :key="column.type"
+            class="summary-column"
+            :class="`summary-column-${column.type}`"
+          >
+            <span class="summary-column-label">{{ column.label }}s</span>
+            <div v-if="column.entries.length" class="summary-column-cards">
+              <QuestSummaryNode
+                v-for="entry in column.entries"
+                :key="entry.quest.id"
+                :entry="entry"
               />
-            </svg>
-            <strong>{{ completedQuests.length }}</strong>
+            </div>
+            <p v-else class="summary-empty">No active {{ column.label.toLowerCase() }}s.</p>
           </div>
         </div>
       </section>
