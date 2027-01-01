@@ -267,6 +267,19 @@
   opacity: 0.62;
 }
 
+.summary-card[role='button'],
+.summary-child[role='button'] {
+  cursor: pointer;
+}
+
+.summary-card[role='button']:hover,
+.summary-card[role='button']:focus-visible,
+.summary-child[role='button']:hover,
+.summary-child[role='button']:focus-visible {
+  outline: 2px solid #2f6b4f;
+  outline-offset: 2px;
+}
+
 .summary-card-heading {
   display: flex;
   align-items: flex-start;
@@ -904,6 +917,47 @@
   background: #f0f1ef;
 }
 
+.quest-card.is-highlighted {
+  animation: quest-card-highlight 0.85s ease-in-out;
+}
+
+@keyframes quest-card-highlight {
+  0% {
+    border-color: #3c7a58;
+    box-shadow:
+      0 0 0 1px rgb(60 122 88 / 10%),
+      0 5px 16px rgb(34 47 39 / 4%);
+  }
+
+  10% {
+    border-color: #2f7a55;
+    box-shadow:
+      0 0 0 5px rgb(47 122 85 / 30%),
+      0 5px 16px rgb(34 47 39 / 4%);
+  }
+
+  26% {
+    border-color: var(--line);
+    box-shadow:
+      0 0 0 1px rgb(47 122 85 / 6%),
+      0 5px 16px rgb(34 47 39 / 4%);
+  }
+
+  44% {
+    border-color: #2f7a55;
+    box-shadow:
+      0 0 0 5px rgb(47 122 85 / 30%),
+      0 5px 16px rgb(34 47 39 / 4%);
+  }
+
+  100% {
+    border-color: var(--line);
+    box-shadow:
+      0 0 0 0 rgb(47 122 85 / 0%),
+      0 5px 16px rgb(34 47 39 / 4%);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .quest-card,
   .quest-status-group {
@@ -911,7 +965,8 @@
   }
 
   .quest-card.is-completion-pending,
-  .quest-card.is-completion-drag {
+  .quest-card.is-completion-drag,
+  .quest-card.is-highlighted {
     animation-duration: 1ms;
   }
 

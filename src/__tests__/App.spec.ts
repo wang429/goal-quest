@@ -678,4 +678,58 @@ describe('App feedback links', () => {
       wrapper.findAll('.summary-card-title').map((title) => title.text()),
     ).not.toContain('Planned Quest')
   })
+
+  it('scrolls to and highlights the quest description when a summary card is clicked', async () => {
+    saveQuests(window.localStorage, [
+      makeQuest({
+        id: 'main',
+        title: 'Main Quest',
+        type: 'main',
+        status: 'active',
+        description: 'Main description',
+      }),
+      makeQuest({
+        id: 'child',
+        title: 'Child Quest',
+        type: 'side',
+        status: 'active',
+        parentId: 'main',
+        description: 'Child description',
+      }),
+    ])
+    const scrollIntoView = vi.fn()
+    Object.defineProperty(Element.prototype, 'scrollIntoView', {
+      configurable: true,
+      writable: true,
+      value: scrollIntoView,
+    })
+    const wrapper = mount(App, { attachTo: document.body })
+
+    await wrapper.get('.summary-card').trigger('click')
+    await nextTick()
+
+    const mainCard = wrapper.get('#quest-card-main')
+    const mainDescription = mainCard.get('.quest-description').element
+    expect(scrollIntoView).toHaveBeenCalledTimes(1)
+    expect(scrollIntoView.mock.instances[0]).toBe(mainDescription)
+    expect(mainCard.classes()).not.toContain('is-highlighted')
+    expect(document.activeElement).toBe(mainCard.element)
+
+    window.dispatchEvent(new Event('scrollend'))
+    await nextTick()
+    expect(mainCard.classes()).toContain('is-highlighted')
+
+    scrollIntoView.mockClear()
+    await wrapper.get('.summary-child').trigger('click')
+    await nextTick()
+    window.dispatchEvent(new Event('scrollend'))
+    await nextTick()
+
+    const childDescription = wrapper.get('#quest-card-child .quest-description').element
+    expect(scrollIntoView).toHaveBeenCalledTimes(1)
+    expect(scrollIntoView.mock.instances[0]).toBe(childDescription)
+    expect(wrapper.get('#quest-card-child').classes()).toContain('is-highlighted')
+    expect(mainCard.classes()).not.toContain('is-highlighted')
+    wrapper.unmount()
+  })
 })

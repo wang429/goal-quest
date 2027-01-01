@@ -106,6 +106,8 @@ const dragHoverTarget = ref<DragHoverTarget | null>(null)
 const completionAnimations = ref(new Map<string, CompletionAnimationSource>())
 const pendingCompletionIds = ref(new Set<string>())
 const pendingCompletionTimers = new Map<string, number>()
+const highlightedQuestId = ref<string | null>(null)
+let cancelPendingHighlight: (() => void) | null = null
 const deleteTargetQuest = computed(() =>
   quests.value.find((quest) => quest.id === deleteTargetQuestId.value),
 )
@@ -183,6 +185,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('pointerdown', closeTypeFilterMenuOnOutsideClick, true)
   for (const timer of pendingCompletionTimers.values()) window.clearTimeout(timer)
   pendingCompletionTimers.clear()
+  cancelPendingHighlight?.()
 })
 
 const questGroups = computed(() => {
@@ -507,6 +510,60 @@ function finishCompletionAnimation(questId: string, event: AnimationEvent): void
   completionAnimations.value = animations
 }
 
+function finishQuestAnimation(questId: string, event: AnimationEvent): void {
+  finishCompletionAnimation(questId, event)
+  if (
+    event.target === event.currentTarget &&
+    event.animationName === 'quest-card-highlight' &&
+    highlightedQuestId.value === questId
+  ) {
+    highlightedQuestId.value = null
+  }
+}
+
+function flashQuestCardAfterScroll(questId: string, card: HTMLElement): void {
+  cancelPendingHighlight?.()
+  highlightedQuestId.value = null
+
+  let finished = false
+  const fallbackTimer = window.setTimeout(reveal, 320)
+
+  function cardInView(): boolean {
+    const bounds = card.getBoundingClientRect()
+    if (bounds.width === 0 && bounds.height === 0) return false
+    const viewportHeight = window.innerHeight || document.documentElement.clientHeight
+    return bounds.top < viewportHeight * 0.8 && bounds.bottom > viewportHeight * 0.2
+  }
+
+  function onScroll(): void {
+    if (cardInView()) reveal()
+  }
+
+  function cleanup(): void {
+    window.removeEventListener('scrollend', reveal, true)
+    window.removeEventListener('scroll', onScroll, true)
+    window.clearTimeout(fallbackTimer)
+  }
+
+  function reveal(): void {
+    if (finished) return
+    finished = true
+    cleanup()
+    cancelPendingHighlight = null
+    highlightedQuestId.value = questId
+  }
+
+  cancelPendingHighlight = () => {
+    if (finished) return
+    finished = true
+    cleanup()
+    cancelPendingHighlight = null
+  }
+
+  window.addEventListener('scrollend', reveal, true)
+  window.addEventListener('scroll', onScroll, { capture: true, passive: true })
+}
+
 function finishCompletedStarFlash(event: AnimationEvent): void {
   if (event.target === event.currentTarget && event.animationName === 'completed-star-flash') {
     isCompletedStarFlashing.value = false
@@ -544,6 +601,25 @@ function revealMovedQuest(quest: Quest, status: QuestStatus): void {
   ) {
     searchFilter.value = ''
   }
+}
+
+function goToQuest(quest: Quest): void {
+  expandStatusGroup(quest.status)
+  if (!typeFilters.value.includes(quest.type)) typeFilters.value = [...typeFilters.value, quest.type]
+  if (
+    searchFilter.value &&
+    !quest.title.toLocaleLowerCase().includes(searchFilter.value.trim().toLocaleLowerCase())
+  ) {
+    searchFilter.value = ''
+  }
+  void nextTick(() => {
+    const card = document.getElementById(`quest-card-${quest.id}`)
+    if (!card) return
+    const target = card.querySelector<HTMLElement>('.quest-description') ?? card
+    target.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
+    card.focus({ preventScroll: true })
+    flashQuestCardAfterScroll(quest.id, card)
+  })
 }
 
 function dropQuestOnCard(target: Quest, event: DragEvent): void {
@@ -1004,6 +1080,7 @@ function displayStatus(status: Quest['status']): string {
                 v-for="entry in column.entries"
                 :key="entry.quest.id"
                 :entry="entry"
+                @select="goToQuest"
               />
             </div>
             <p v-else class="summary-empty">No active {{ column.label.toLowerCase() }}s.</p>
@@ -1182,7 +1259,9 @@ function displayStatus(status: Quest['status']): string {
                 <article
                   v-for="{ quest, depth } in group.rows"
                   :key="quest.id"
+                  :id="`quest-card-${quest.id}`"
                   class="quest-card"
+                  tabindex="-1"
                   :class="[
                     `is-${quest.status}`,
                     {
@@ -1197,10 +1276,11 @@ function displayStatus(status: Quest['status']): string {
                         dragHoverTarget.position === 'after',
                       'is-completion-pending': pendingCompletionIds.has(quest.id),
                       'is-completion-drag': completionAnimations.get(quest.id) === 'drag',
+                      'is-highlighted': highlightedQuestId === quest.id,
                     },
                   ]"
                   :style="{ marginInlineStart: `${Math.min(depth, 4) * 1.1}rem` }"
-                  @animationend="finishCompletionAnimation(quest.id, $event)"
+                  @animationend="finishQuestAnimation(quest.id, $event)"
                   @dragover.prevent.stop="hoverQuestCard(quest, $event)"
                   @drop.prevent.stop="dropQuestOnCard(quest, $event)"
                 >
