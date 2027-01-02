@@ -15,7 +15,7 @@ Goal Quest is a personal, local-first goals tracker. Organize goals as Main, Maj
 - Activate Main Quest subquests under the active Main Quest without using the Main Quest slot.
 - Mark quests complete explicitly, pause them, or archive and restore them.
 - Display quest size as Small, Medium, or Large.
-- Permanently delete quests in any status, choosing to promote their subquests or delete the entire nested group. Prerequisite links to deleted quests are removed.
+- Delete quests in any status, choosing to promote their subquests or delete the entire nested group. Prerequisite links to deleted quests are removed, and Undo in the notification restores the deleted quests and affected links.
 - View quests grouped by status, with Active expanded by default. Expand or collapse each status group, filter quest types, search by title, and sort within each group.
 - In Edit mode, reorder quests with drag-and-drop or move buttons. Drop a quest in another status group to change its status; activation limits and prerequisites still apply. Manual ordering is saved with the local quest data.
 - Track checklist and direct-subquest completion separately, or set manual progress while editing a quest without either.

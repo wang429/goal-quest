@@ -118,6 +118,10 @@ interface CompletionUndoState {
   activatedFollowUpId: string | null
   activatedFollowUpToastId: number | null
 }
+interface DeleteUndoState {
+  quests: Quest[]
+  resultingState: string
+}
 let nextNotificationId = 1
 const activeToasts = ref<AppToast[]>([])
 const notificationHistory = ref<NotificationRecord[]>([])
@@ -1207,11 +1211,34 @@ function confirmDelete(): void {
   const questId = deleteTargetQuestId.value
   if (!questId) return
   const quest = quests.value.find((candidate) => candidate.id === questId)
-  if (!quest || !deleteQuest(questId, deleteStrategy.value)) return
+  if (!quest) return
   const title = quest.title
+  const snapshot = cloneQuests(quests.value)
+  if (!deleteQuest(questId, deleteStrategy.value)) return
+  const removedCount = snapshot.length - quests.value.length
+  const message =
+    removedCount > 1
+      ? `Deleted “${title}” and ${removedCount - 1} ${removedCount === 2 ? 'subquest' : 'subquests'}`
+      : `Deleted “${title}”`
+  const undoState: DeleteUndoState = {
+    quests: snapshot,
+    resultingState: serializeQuestData(quests.value),
+  }
   if (editingQuestId.value === questId) closeQuestDialog()
   closeDeleteDialog()
-  showToast(`Deleted “${title}”`)
+  showToast(message, {
+    label: 'Undo',
+    handler: () => undoDeletion(undoState),
+  })
+}
+
+function cloneQuests(quests: readonly Quest[]): Quest[] {
+  return JSON.parse(JSON.stringify(quests)) as Quest[]
+}
+
+function undoDeletion(state: DeleteUndoState): void {
+  if (serializeQuestData(quests.value) !== state.resultingState) return
+  replaceQuests(cloneQuests(state.quests))
 }
 
 function handleDeleteDialogKeydown(event: KeyboardEvent): void {
@@ -1992,7 +2019,7 @@ function displayStatus(status: Quest['status']): string {
                         v-if="isEditMode"
                         class="button button-danger"
                         type="button"
-                        :aria-label="`Permanently delete ${quest.title}`"
+                        :aria-label="`Delete ${quest.title}`"
                         :disabled="!isReady || editingQuestId !== null"
                         @click="openDeleteDialog(quest, $event)"
                       >
@@ -2357,10 +2384,10 @@ function displayStatus(status: Quest['status']): string {
         tabindex="-1"
         @keydown="handleDeleteDialogKeydown"
       >
-        <h2 id="delete-dialog-title">Permanently delete {{ deleteTargetQuest.title }}?</h2>
+        <h2 id="delete-dialog-title">Delete {{ deleteTargetQuest.title }}?</h2>
         <p>
-          This cannot be undone. Prerequisite links to deleted quests will be removed from the
-          remaining quests.
+          You can undo this from the notification. Prerequisite links to deleted quests will be
+          removed from the remaining quests.
         </p>
         <form class="delete-form" @submit.prevent="confirmDelete">
           <fieldset v-if="deleteSubquestCount > 0" class="delete-options">
@@ -2379,7 +2406,7 @@ function displayStatus(status: Quest['status']): string {
               <span>
                 <strong>Delete subquests too</strong>
                 <small>
-                  Permanently delete {{ deleteSubquestCount }}
+                  Delete {{ deleteSubquestCount }}
                   {{ deleteSubquestCount === 1 ? 'subquest' : 'subquests' }}.
                 </small>
               </span>
@@ -2395,7 +2422,7 @@ function displayStatus(status: Quest['status']): string {
             >
               Cancel
             </button>
-            <button class="button button-danger" type="submit">Delete permanently</button>
+            <button class="button button-danger" type="submit">Delete quest</button>
           </div>
         </form>
       </section>

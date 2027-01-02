@@ -327,9 +327,9 @@ describe('App feedback links', () => {
     expect(card.get('.quest-management-actions').text()).toContain('Archive')
     expect(
       card
-        .get('.quest-management-actions [aria-label="Permanently delete Quest"]')
+        .get('.quest-management-actions [aria-label="Delete Quest"]')
         .attributes('aria-label'),
-    ).toBe('Permanently delete Quest')
+    ).toBe('Delete Quest')
   })
 
   it('limits view mode to everyday actions while edit mode unlocks quest management', async () => {
@@ -349,7 +349,7 @@ describe('App feedback links', () => {
     expect(wrapper.get('.section-heading-actions .button-primary').text()).toBe('+ New quest')
     expect(card.find('[aria-label="Edit Quest"]').exists()).toBe(false)
     expect(card.find('[aria-label="Move Quest up"]').exists()).toBe(false)
-    expect(card.find('[aria-label="Permanently delete Quest"]').exists()).toBe(false)
+    expect(card.find('[aria-label="Delete Quest"]').exists()).toBe(false)
     expect(card.attributes('draggable')).toBeUndefined()
     expect(card.get('.quest-card-title').attributes('draggable')).toBe('false')
     expect(card.text()).toContain('Activate')
@@ -373,7 +373,7 @@ describe('App feedback links', () => {
     expect(card.find('[aria-label="Edit Quest"]').exists()).toBe(true)
     expect(card.get('.edit-quest-button').text().trim()).toBe('Edit')
     expect(card.find('[aria-label="Move Quest up"]').exists()).toBe(true)
-    expect(card.find('[aria-label="Permanently delete Quest"]').exists()).toBe(true)
+    expect(card.find('[aria-label="Delete Quest"]').exists()).toBe(true)
     expect(card.get('.quest-card-title').attributes('draggable')).toBe('true')
   })
 
@@ -600,13 +600,13 @@ describe('App feedback links', () => {
     const wrapper = mount(App, { attachTo: document.body })
 
     await wrapper.get('[aria-label="Enter edit mode"]').trigger('click')
-    await wrapper.get('[aria-label="Permanently delete Parent"]').trigger('click')
+    await wrapper.get('[aria-label="Delete Parent"]').trigger('click')
     await nextTick()
     const dialog = wrapper.get('[role="dialog"]')
     expect(dialog.element.contains(document.activeElement)).toBe(true)
     expect(dialog.text()).toContain('Promote subquests')
     expect(dialog.text()).toContain('Delete subquests too')
-    expect(dialog.text()).toContain('Permanently delete 1 subquest.')
+    expect(dialog.text()).toContain('Delete 1 subquest.')
 
     await dialog.get('input[value="promote"]').setValue()
     await dialog.get('form').trigger('submit')
@@ -631,7 +631,7 @@ describe('App feedback links', () => {
     await wrapper.get('#status-toggle-planned').trigger('click')
 
     await wrapper.get('[aria-label="Enter edit mode"]').trigger('click')
-    await wrapper.get('[aria-label="Permanently delete Parent"]').trigger('click')
+    await wrapper.get('[aria-label="Delete Parent"]').trigger('click')
     const dialog = wrapper.get('[role="dialog"]')
     await dialog.get('input[value="cascade"]').setValue()
     await dialog.get('form').trigger('submit')
@@ -639,6 +639,107 @@ describe('App feedback links', () => {
     const savedQuests = JSON.parse(window.localStorage.getItem('goal-quest:data') ?? '{}').quests
     expect(savedQuests.map((quest: { id: string }) => quest.id)).toEqual(['dependent'])
     expect(savedQuests[0]?.prerequisiteIds).toEqual([])
+  })
+
+  it('undoes a delete and restores promoted subquests and prerequisite links', async () => {
+    const initialQuests = [
+      makeQuest({ id: 'parent', title: 'Parent', status: 'active' }),
+      makeQuest({ id: 'child', title: 'Child', parentId: 'parent' }),
+      makeQuest({ id: 'dependent', prerequisiteIds: ['parent'] }),
+    ]
+    saveQuests(window.localStorage, initialQuests)
+    const wrapper = mount(App, { attachTo: document.body })
+
+    await wrapper.get('[aria-label="Enter edit mode"]').trigger('click')
+    await wrapper.get('[aria-label="Delete Parent"]').trigger('click')
+    const dialog = wrapper.get('.delete-dialog')
+    expect(dialog.text()).toContain('You can undo this from the notification.')
+    await dialog.get('input[value="promote"]').setValue()
+    await dialog.get('form').trigger('submit')
+    await nextTick()
+
+    let savedQuests = JSON.parse(window.localStorage.getItem('goal-quest:data') ?? '{}').quests
+    expect(savedQuests.map((quest: { id: string }) => quest.id)).toEqual(['child', 'dependent'])
+    expect(savedQuests.find((quest: { id: string }) => quest.id === 'child')?.parentId).toBeNull()
+    expect(
+      savedQuests.find((quest: { id: string }) => quest.id === 'dependent')?.prerequisiteIds,
+    ).toEqual([])
+
+    const toast = wrapper.get('.toast')
+    expect(toast.text()).toContain('Deleted “Parent”')
+    expect(toast.get('.toast-action').text()).toBe('Undo')
+    await toast.get('.toast-action').trigger('click')
+    await nextTick()
+
+    savedQuests = JSON.parse(window.localStorage.getItem('goal-quest:data') ?? '{}').quests
+    expect(savedQuests).toEqual(initialQuests)
+    expect(wrapper.find('.toast').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('undoes a cascaded delete from the notification tray', async () => {
+    const initialQuests = [
+      makeQuest({ id: 'parent', title: 'Parent', status: 'active' }),
+      makeQuest({ id: 'child', title: 'Child', parentId: 'parent' }),
+      makeQuest({ id: 'grandchild', title: 'Grandchild', parentId: 'child' }),
+      makeQuest({ id: 'dependent', prerequisiteIds: ['parent', 'child'] }),
+    ]
+    saveQuests(window.localStorage, initialQuests)
+    const wrapper = mount(App)
+
+    await wrapper.get('[aria-label="Enter edit mode"]').trigger('click')
+    await wrapper.get('[aria-label="Delete Parent"]').trigger('click')
+    const dialog = wrapper.get('.delete-dialog')
+    await dialog.get('input[value="cascade"]').setValue()
+    await dialog.get('form').trigger('submit')
+    await nextTick()
+
+    expect(wrapper.get('.toast').text()).toContain('Deleted “Parent” and 2 subquests')
+    await wrapper.get('.notification-tray-toggle').trigger('click')
+    const trayItem = wrapper.get('.notification-tray-item')
+    expect(trayItem.text()).toContain('Deleted “Parent” and 2 subquests')
+    await trayItem.get('.notification-tray-action').trigger('click')
+    await nextTick()
+
+    expect(JSON.parse(window.localStorage.getItem('goal-quest:data') ?? '{}').quests).toEqual(
+      initialQuests,
+    )
+    expect(wrapper.find('.toast').exists()).toBe(false)
+    expect(wrapper.find('.notification-tray-item').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('does not undo a deletion after the quest list has changed', async () => {
+    saveQuests(window.localStorage, [
+      makeQuest({ id: 'deleted', title: 'Delete Me', status: 'active' }),
+      makeQuest({ id: 'other', title: 'Other', status: 'active' }),
+    ])
+    const wrapper = mount(App)
+
+    await wrapper.get('[aria-label="Enter edit mode"]').trigger('click')
+    await wrapper.get('[aria-label="Delete Delete Me"]').trigger('click')
+    await wrapper.get('.delete-dialog form').trigger('submit')
+    await nextTick()
+
+    const pauseButton = wrapper
+      .get('#quest-card-other')
+      .findAll('button')
+      .find((button) => button.text().trim() === 'Pause')
+    if (!pauseButton) throw new Error('Expected the Pause button.')
+    await pauseButton.trigger('click')
+    await nextTick()
+
+    const deletionToast = wrapper
+      .findAll('.toast')
+      .find((toast) => toast.text().includes('Deleted “Delete Me”'))
+    if (!deletionToast) throw new Error('Expected the deletion toast.')
+    await deletionToast.get('.toast-action').trigger('click')
+    await nextTick()
+
+    const savedQuests = JSON.parse(window.localStorage.getItem('goal-quest:data') ?? '{}').quests
+    expect(savedQuests.map((quest: { id: string }) => quest.id)).toEqual(['other'])
+    expect(savedQuests[0]?.status).toBe('planned')
+    wrapper.unmount()
   })
 
   it('nests multi-level active subquests inside their parent in the quest summary', () => {
