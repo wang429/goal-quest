@@ -27,13 +27,25 @@ describe('questStorage', () => {
 
   it('round-trips quests in a versioned document', () => {
     const storage = new MemoryStorage()
-    const quests = [makeQuest({ id: 'quest-1' })]
+    const quests = [makeQuest({ id: 'quest-1', size: 'medium' })]
 
     saveQuests(storage, quests)
 
     expect(loadQuests(storage)).toEqual(quests)
     expect(parseQuestData(serializeQuestData(quests))).toEqual(quests)
     expect(JSON.parse(serializeQuestData(quests))).toMatchObject({ version: 1, quests })
+  })
+
+  it('rejects unknown quest sizes', () => {
+    const storage = new MemoryStorage()
+    storage.setItem(
+      'goal-quest:data',
+      JSON.stringify({ version: 1, quests: [{ ...makeQuest(), size: 'huge' }] }),
+    )
+
+    expect(() => loadQuests(storage)).toThrowError(
+      expect.objectContaining({ code: 'invalid-data' }),
+    )
   })
 
   it('accepts optional text fields and rejects non-string values', () => {

@@ -5,7 +5,7 @@ export const QUEST_LIMITS = {
 } as const
 
 export type QuestType = 'main' | 'major' | 'side'
-export type QuestSize = 'large' | 'small'
+export type QuestSize = 'small' | 'medium' | 'large'
 export type QuestStatus = 'planned' | 'active' | 'completed' | 'archived'
 
 export interface ChecklistItem {
@@ -133,7 +133,9 @@ export function getActivationAvailability(
 
   if (
     quest.type === 'main' &&
-    activeQuests.filter((candidate) => candidate.type === 'main').length >= QUEST_LIMITS.activeMain
+    !hasActiveMainAncestor(quest.id, quest.parentId, quests) &&
+    activeQuests.filter((candidate) => candidate.type === 'main' && candidate.parentId === null)
+      .length >= QUEST_LIMITS.activeMain
   ) {
     return { canActivate: false, reason: 'main-limit' }
   }
@@ -149,6 +151,24 @@ export function getActivationAvailability(
   return { canActivate: true }
 }
 
+export function hasActiveMainAncestor(
+  questId: string,
+  parentId: string | null,
+  quests: readonly Quest[],
+): boolean {
+  const visited = new Set<string>([questId])
+  let ancestorId = parentId
+  while (ancestorId) {
+    if (visited.has(ancestorId)) return false
+    visited.add(ancestorId)
+    const ancestor = quests.find((candidate) => candidate.id === ancestorId)
+    if (!ancestor) return false
+    if (ancestor.status === 'active' && ancestor.type === 'main') return true
+    ancestorId = ancestor.parentId
+  }
+  return false
+}
+
 export function getDependencyConflicts(quests: readonly Quest[]): DependencyConflict[] {
   return quests.flatMap((quest) => {
     if (quest.status !== 'active') return []
@@ -161,6 +181,17 @@ export function getDependencyConflicts(quests: readonly Quest[]): DependencyConf
     return incompletePrerequisites.length > 0
       ? [{ questId: quest.id, prerequisiteIds: incompletePrerequisites }]
       : []
+  })
+}
+
+export function getUnlockedFollowUps(completedQuestId: string, quests: readonly Quest[]): Quest[] {
+  return quests.filter((quest) => {
+    if (quest.status !== 'planned') return false
+    if (!quest.prerequisiteIds.includes(completedQuestId)) return false
+    return quest.prerequisiteIds.every(
+      (prerequisiteId) =>
+        quests.find((candidate) => candidate.id === prerequisiteId)?.status === 'completed',
+    )
   })
 }
 
@@ -179,7 +210,7 @@ export function validateQuestCollection(quests: readonly Quest[]): QuestValidati
       !quest.id.trim() ||
       !quest.title.trim() ||
       !['main', 'major', 'side'].includes(quest.type) ||
-      !['large', 'small'].includes(quest.size) ||
+      !['small', 'medium', 'large'].includes(quest.size) ||
       !['planned', 'active', 'completed', 'archived'].includes(quest.status) ||
       !Array.isArray(quest.prerequisiteIds) ||
       !Array.isArray(quest.checklist) ||

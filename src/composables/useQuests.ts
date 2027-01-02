@@ -1,6 +1,7 @@
 import { ref } from 'vue'
 import {
   getActivationAvailability,
+  hasActiveMainAncestor,
   QUEST_LIMITS,
   type ChecklistItem,
   type Quest,
@@ -108,7 +109,12 @@ export function useQuests() {
           candidate.status === 'active' &&
           candidate.type === input.type,
       )
-      if (input.type === 'main' && activeQuests.length >= QUEST_LIMITS.activeMain) {
+      if (
+        input.type === 'main' &&
+        !hasActiveMainAncestor(questId, input.parentId, quests.value) &&
+        activeQuests.filter((candidate) => candidate.parentId === null).length >=
+          QUEST_LIMITS.activeMain
+      ) {
         error.value = 'Only one Main Quest can be active at a time.'
         return false
       }

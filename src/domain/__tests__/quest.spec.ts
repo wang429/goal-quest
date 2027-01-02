@@ -3,6 +3,7 @@ import {
   getActivationAvailability,
   getDependencyConflicts,
   getQuestProgress,
+  getUnlockedFollowUps,
   QUEST_LIMITS,
   validateQuestCollection,
   type Quest,
@@ -74,15 +75,37 @@ describe('getActivationAvailability', () => {
     })
   })
 
+  it('allows a Main Quest subquest to activate under an active Main Quest', () => {
+    const quests = [
+      makeQuest({ id: 'main', type: 'main', status: 'active' }),
+      makeQuest({ id: 'child', parentId: 'main', type: 'side' }),
+      makeQuest({ id: 'sub-main', type: 'main', parentId: 'main' }),
+      makeQuest({ id: 'nested-main', type: 'main', parentId: 'child' }),
+    ]
+
+    expect(getActivationAvailability('sub-main', quests)).toEqual({ canActivate: true })
+    expect(getActivationAvailability('nested-main', quests)).toEqual({ canActivate: true })
+  })
+
+  it('still limits Main Quest subquests without an active Main Quest ancestor', () => {
+    const quests = [
+      makeQuest({ id: 'active-main', type: 'main', status: 'active' }),
+      makeQuest({ id: 'planned-main', type: 'main' }),
+      makeQuest({ id: 'sub-main', type: 'main', parentId: 'planned-main' }),
+    ]
+
+    expect(getActivationAvailability('sub-main', quests)).toEqual({
+      canActivate: false,
+      reason: 'main-limit',
+    })
+  })
+
   it('enforces total, Main, and Major active limits', () => {
     const totalLimitQuests = Array.from({ length: QUEST_LIMITS.activeTotal }, (_, index) =>
       makeQuest({ id: `active-${index}`, status: 'active' }),
     )
     expect(
-      getActivationAvailability('new-side', [
-        ...totalLimitQuests,
-        makeQuest({ id: 'new-side' }),
-      ]),
+      getActivationAvailability('new-side', [...totalLimitQuests, makeQuest({ id: 'new-side' })]),
     ).toEqual({ canActivate: false, reason: 'active-limit' })
 
     const oneActiveMain = makeQuest({ id: 'active-main', type: 'main', status: 'active' })
@@ -121,7 +144,31 @@ describe('dependency conflicts', () => {
   })
 })
 
+describe('getUnlockedFollowUps', () => {
+  it('returns planned follow-ups whose prerequisites are all completed', () => {
+    const quests = [
+      makeQuest({ id: 'done', status: 'completed' }),
+      makeQuest({ id: 'other-done', status: 'completed' }),
+      makeQuest({ id: 'waiting', status: 'active' }),
+      makeQuest({ id: 'ready', prerequisiteIds: ['done', 'other-done'] }),
+      makeQuest({ id: 'not-ready', prerequisiteIds: ['done', 'waiting'] }),
+      makeQuest({ id: 'unrelated' }),
+      makeQuest({ id: 'already-active', status: 'active', prerequisiteIds: ['done'] }),
+      makeQuest({ id: 'archived', status: 'archived', prerequisiteIds: ['done'] }),
+    ]
+
+    expect(getUnlockedFollowUps('done', quests).map((quest) => quest.id)).toEqual(['ready'])
+  })
+})
+
 describe('validateQuestCollection', () => {
+  it('accepts small, medium, and large quest sizes', () => {
+    const quests = (['small', 'medium', 'large'] as const).map((size, index) =>
+      makeQuest({ id: `quest-${index}`, size }),
+    )
+    expect(validateQuestCollection(quests)).toEqual([])
+  })
+
   it('reports missing references and parent or prerequisite cycles', () => {
     const quests = [
       makeQuest({ id: 'first', parentId: 'second', prerequisiteIds: ['second', 'missing'] }),

@@ -4,6 +4,7 @@ import {
   getActivationAvailability,
   getDependencyConflicts,
   getQuestProgress,
+  getUnlockedFollowUps,
   type Quest,
   type QuestProgress,
   type QuestSize,
@@ -18,6 +19,7 @@ import {
   type QuestMovePosition,
 } from './composables/useQuests'
 import QuestSummaryNode from './components/QuestSummaryNode.vue'
+import SubquestTree from './components/SubquestTree.vue'
 import type { SummaryEntry } from './components/summaryTypes'
 
 type DragHoverTarget =
@@ -87,7 +89,25 @@ const deleteStrategy = ref<DeleteStrategy>('promote')
 const deleteTrigger = ref<HTMLButtonElement | null>(null)
 const deleteCancelButton = ref<HTMLButtonElement | null>(null)
 const deleteDialog = ref<HTMLElement | null>(null)
+const completeTargetQuestId = ref<string | null>(null)
+const completeDialogOpen = ref(false)
+const completeDialog = ref<HTMLDialogElement | null>(null)
+const completeCancelButton = ref<HTMLButtonElement | null>(null)
+let completeDialogTrigger: HTMLElement | null = null
+const followUpDialogOpen = ref(false)
+const followUpDialog = ref<HTMLDialogElement | null>(null)
+const followUpCloseButton = ref<HTMLButtonElement | null>(null)
+const followUpQuestIds = ref<string[]>([])
+const followUpSourceTitle = ref<string | null>(null)
+const followUpNotice = ref<string | null>(null)
+let followUpNoticeTimer: number | undefined
+let followUpDialogTrigger: HTMLElement | null = null
+const expandedSubquestIds = ref<Set<string>>(new Set())
 const activeQuests = computed(() => quests.value.filter((quest) => quest.status === 'active'))
+const activeMainCount = computed(
+  () =>
+    activeQuests.value.filter((quest) => quest.type === 'main' && quest.parentId === null).length,
+)
 const completedQuests = computed(() => quests.value.filter((quest) => quest.status === 'completed'))
 const isCompletedStarFlashing = ref(false)
 const statusOptions: QuestStatus[] = ['active', 'planned', 'completed', 'archived']
@@ -114,6 +134,14 @@ const deleteTargetQuest = computed(() =>
 const notesQuest = computed(() => quests.value.find((quest) => quest.id === notesQuestId.value))
 const deleteSubquestCount = computed(() =>
   deleteTargetQuestId.value ? descendantCount(deleteTargetQuestId.value) : 0,
+)
+const completeTargetQuest = computed(() =>
+  quests.value.find((quest) => quest.id === completeTargetQuestId.value),
+)
+const followUpQuests = computed(() =>
+  followUpQuestIds.value
+    .map((questId) => quests.value.find((quest) => quest.id === questId))
+    .filter((quest): quest is Quest => quest !== undefined),
 )
 const dependencyConflicts = computed(
   () => new Set(getDependencyConflicts(quests.value).map((conflict) => conflict.questId)),
@@ -164,6 +192,22 @@ watch(restoreDialogOpen, async (isOpen) => {
   restoreCancelButton.value?.focus()
 })
 
+watch(completeDialogOpen, async (isOpen) => {
+  if (!isOpen) return
+  await nextTick()
+  if (!completeDialog.value) return
+  if (!completeDialog.value.open) completeDialog.value.showModal()
+  completeCancelButton.value?.focus()
+})
+
+watch(followUpDialogOpen, async (isOpen) => {
+  if (!isOpen) return
+  await nextTick()
+  if (!followUpDialog.value) return
+  if (!followUpDialog.value.open) followUpDialog.value.showModal()
+  followUpCloseButton.value?.focus()
+})
+
 watch(
   () => completedQuests.value.length,
   (count, previousCount) => {
@@ -185,6 +229,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('pointerdown', closeTypeFilterMenuOnOutsideClick, true)
   for (const timer of pendingCompletionTimers.values()) window.clearTimeout(timer)
   pendingCompletionTimers.clear()
+  if (followUpNoticeTimer !== undefined) window.clearTimeout(followUpNoticeTimer)
   cancelPendingHighlight?.()
 })
 
@@ -586,9 +631,111 @@ function completeQuest(questId: string): void {
     pendingCompletionIds.value = remainingIds
 
     const currentQuest = quests.value.find((candidate) => candidate.id === questId)
-    if (currentQuest?.status === startingStatus) setQuestStatus(questId, 'completed')
+    if (currentQuest?.status === startingStatus && setQuestStatus(questId, 'completed')) {
+      handleQuestCompleted(questId)
+    }
   }, COMPLETION_BUTTON_DELAY_MS)
   pendingCompletionTimers.set(questId, timer)
+}
+
+function handleQuestCompleted(questId: string): void {
+  const completedQuest = quests.value.find((quest) => quest.id === questId)
+  const candidates = getUnlockedFollowUps(questId, quests.value)
+  if (candidates.length === 0) return
+
+  if (candidates.length === 1) {
+    const candidate = candidates[0]!
+    if (
+      getActivationAvailability(candidate.id, quests.value).canActivate &&
+      setQuestStatus(candidate.id, 'active')
+    ) {
+      showFollowUpNotice(candidate.title)
+      return
+    }
+  }
+
+  openFollowUpDialog(
+    candidates.map((candidate) => candidate.id),
+    completedQuest?.title ?? 'this quest',
+  )
+}
+
+function showFollowUpNotice(title: string): void {
+  followUpNotice.value = `Activated follow-up quest: ${title}`
+  if (followUpNoticeTimer !== undefined) window.clearTimeout(followUpNoticeTimer)
+  followUpNoticeTimer = window.setTimeout(() => {
+    followUpNotice.value = null
+    followUpNoticeTimer = undefined
+  }, 5000)
+}
+
+function openFollowUpDialog(questIds: string[], sourceTitle: string): void {
+  followUpDialogTrigger =
+    document.activeElement instanceof HTMLElement ? document.activeElement : null
+  followUpQuestIds.value = questIds
+  followUpSourceTitle.value = sourceTitle
+  followUpDialogOpen.value = true
+}
+
+function closeFollowUpDialog(): void {
+  if (!followUpDialogOpen.value) return
+  if (followUpDialog.value?.open) followUpDialog.value.close()
+  finishFollowUpDialogClose()
+}
+
+function finishFollowUpDialogClose(): void {
+  const trigger = followUpDialogTrigger
+  const shouldRestoreFocus =
+    followUpDialogOpen.value || followUpQuestIds.value.length > 0 || trigger !== null
+  if (!shouldRestoreFocus) return
+
+  followUpDialogOpen.value = false
+  followUpQuestIds.value = []
+  followUpSourceTitle.value = null
+  followUpDialogTrigger = null
+  void nextTick(() => {
+    if (trigger?.isConnected) trigger.focus()
+    else document.getElementById('quests-heading')?.focus()
+  })
+}
+
+function activateFollowUp(quest: Quest): void {
+  setQuestStatus(quest.id, 'active')
+}
+
+function openCompleteDialog(quest: Quest): void {
+  completeDialogTrigger =
+    document.activeElement instanceof HTMLElement ? document.activeElement : null
+  completeTargetQuestId.value = quest.id
+  completeDialogOpen.value = true
+}
+
+function closeCompleteDialog(): void {
+  if (!completeDialogOpen.value) return
+  if (completeDialog.value?.open) completeDialog.value.close()
+  finishCompleteDialogClose()
+}
+
+function finishCompleteDialogClose(): void {
+  const trigger = completeDialogTrigger
+  const shouldRestoreFocus =
+    completeDialogOpen.value || completeTargetQuestId.value !== null || trigger !== null
+  if (!shouldRestoreFocus) return
+
+  completeDialogOpen.value = false
+  completeTargetQuestId.value = null
+  completeDialogTrigger = null
+  void nextTick(() => {
+    if (trigger?.isConnected) trigger.focus()
+    else document.getElementById('quests-heading')?.focus()
+  })
+}
+
+function confirmCompleteFromDialog(): void {
+  const questId = completeTargetQuestId.value
+  if (!questId) return
+  closeCompleteDialog()
+  completeQuest(questId)
 }
 
 function revealMovedQuest(quest: Quest, status: QuestStatus): void {
@@ -605,7 +752,8 @@ function revealMovedQuest(quest: Quest, status: QuestStatus): void {
 
 function goToQuest(quest: Quest): void {
   expandStatusGroup(quest.status)
-  if (!typeFilters.value.includes(quest.type)) typeFilters.value = [...typeFilters.value, quest.type]
+  if (!typeFilters.value.includes(quest.type))
+    typeFilters.value = [...typeFilters.value, quest.type]
   if (
     searchFilter.value &&
     !quest.title.toLocaleLowerCase().includes(searchFilter.value.trim().toLocaleLowerCase())
@@ -642,7 +790,10 @@ function dropQuestOnCard(target: Quest, event: DragEvent): void {
   )
   if (moved && source.status !== target.status) {
     revealMovedQuest(source, target.status)
-    if (target.status === 'completed') playCompletionAnimation(source.id)
+    if (target.status === 'completed') {
+      playCompletionAnimation(source.id)
+      handleQuestCompleted(source.id)
+    }
   }
 }
 
@@ -654,7 +805,10 @@ function dropQuestInStatus(status: QuestStatus, event: DragEvent): void {
   const moved = moveQuest(source.id, status)
   if (moved && source.status !== status) {
     revealMovedQuest(source, status)
-    if (status === 'completed') playCompletionAnimation(source.id)
+    if (status === 'completed') {
+      playCompletionAnimation(source.id)
+      handleQuestCompleted(source.id)
+    }
   }
 }
 
@@ -930,11 +1084,25 @@ function activationMessage(quest: Quest): string | null {
   }
 }
 
-function progressLabels(questId: string): string[] {
-  return (getQuestProgress(questId, quests.value) ?? [])
-    .filter((progress) => progress.kind !== 'manual')
-    .map(progressText)
-    .filter((label): label is string => label !== null)
+function subquestProgressLabel(questId: string): string | null {
+  const progress = getQuestProgress(questId, quests.value)?.find(
+    (candidate) => candidate.kind === 'children',
+  )
+  return progress ? progressText(progress) : null
+}
+
+function checklistProgressLabel(questId: string): string | null {
+  const progress = getQuestProgress(questId, quests.value)?.find(
+    (candidate) => candidate.kind === 'checklist',
+  )
+  return progress ? progressText(progress) : null
+}
+
+function toggleSubquestList(questId: string): void {
+  const nextExpanded = new Set(expandedSubquestIds.value)
+  if (nextExpanded.has(questId)) nextExpanded.delete(questId)
+  else nextExpanded.add(questId)
+  expandedSubquestIds.value = nextExpanded
 }
 
 function progressText(progress: QuestProgress): string | null {
@@ -1005,6 +1173,10 @@ function displayType(type: QuestType): string {
   return type === 'main' ? 'Main Quest' : type === 'major' ? 'Major Quest' : 'Side Quest'
 }
 
+function displaySize(size: QuestSize): string {
+  return size === 'large' ? 'Large' : size === 'medium' ? 'Medium' : 'Small'
+}
+
 function displayStatus(status: Quest['status']): string {
   return status.charAt(0).toUpperCase() + status.slice(1)
 }
@@ -1034,6 +1206,7 @@ function displayStatus(status: Quest['status']): string {
         <span>{{ error }}</span>
         <span v-if="!isReady">Editing is disabled so saved data won't be overwritten.</span>
       </div>
+      <p v-if="followUpNotice" class="follow-up-notice" role="status">{{ followUpNotice }}</p>
 
       <section class="capacity-panel" aria-label="Active quest capacity">
         <div class="capacity-header">
@@ -1043,8 +1216,10 @@ function displayStatus(status: Quest['status']): string {
               <strong>{{ activeQuests.length }}<span> / 15</span></strong>
             </div>
             <div class="capacity-details">
-              <span>Main {{ activeQuests.filter((quest) => quest.type === 'main').length }}/1</span>
-              <span>Major {{ activeQuests.filter((quest) => quest.type === 'major').length }}/3</span>
+              <span>Main {{ activeMainCount }}/1</span>
+              <span
+                >Major {{ activeQuests.filter((quest) => quest.type === 'major').length }}/3</span
+              >
             </div>
           </div>
           <div class="capacity-completed" aria-label="Completed quests">
@@ -1080,7 +1255,10 @@ function displayStatus(status: Quest['status']): string {
                 v-for="entry in column.entries"
                 :key="entry.quest.id"
                 :entry="entry"
+                :pending-ids="pendingCompletionIds"
+                :complete-disabled="!isReady"
                 @select="goToQuest"
+                @complete="openCompleteDialog"
               />
             </div>
             <p v-else class="summary-empty">No active {{ column.label.toLowerCase() }}s.</p>
@@ -1293,9 +1471,7 @@ function displayStatus(status: Quest['status']): string {
                     >
                       <div class="quest-labels">
                         <span class="type-label">{{ displayType(quest.type) }}</span>
-                        <span class="size-label">{{
-                          quest.size === 'large' ? 'Large' : 'Small'
-                        }}</span>
+                        <span class="size-label">{{ displaySize(quest.size) }}</span>
                         <span class="status-label">{{ displayStatus(quest.status) }}</span>
                       </div>
                       <h3>
@@ -1379,13 +1555,31 @@ function displayStatus(status: Quest['status']): string {
                     Subquest of {{ parentTitle(quest) }}
                   </p>
 
-                  <div v-if="progressLabels(quest.id).length" class="progress-list">
-                    <span
-                      v-for="label in progressLabels(quest.id)"
-                      :key="`${quest.id}-${label}`"
-                      class="progress-label"
-                    >
-                      {{ label }}
+                  <div
+                    v-if="subquestProgressLabel(quest.id) || checklistProgressLabel(quest.id)"
+                    class="progress-list"
+                  >
+                    <div v-if="subquestProgressLabel(quest.id)" class="subquest-disclosure">
+                      <button
+                        class="progress-label subquest-toggle"
+                        type="button"
+                        :aria-expanded="expandedSubquestIds.has(quest.id)"
+                        :aria-controls="`subquests-${quest.id}`"
+                        @click="toggleSubquestList(quest.id)"
+                      >
+                        {{ subquestProgressLabel(quest.id) }}
+                        <span class="subquest-toggle-chevron" aria-hidden="true">▾</span>
+                      </button>
+                      <SubquestTree
+                        v-if="expandedSubquestIds.has(quest.id)"
+                        :id="`subquests-${quest.id}`"
+                        :quests="quests"
+                        :parent-id="quest.id"
+                        @select="goToQuest"
+                      />
+                    </div>
+                    <span v-if="checklistProgressLabel(quest.id)" class="progress-label">
+                      {{ checklistProgressLabel(quest.id) }}
                     </span>
                   </div>
 
@@ -1609,6 +1803,7 @@ function displayStatus(status: Quest['status']): string {
             <label for="quest-size">Size</label>
             <select id="quest-size" v-model="form.size" :disabled="!isReady">
               <option value="small">Small</option>
+              <option value="medium">Medium</option>
               <option value="large">Large</option>
             </select>
           </div>
@@ -1750,6 +1945,106 @@ function displayStatus(status: Quest['status']): string {
           </button>
         </div>
       </form>
+    </dialog>
+
+    <dialog
+      ref="completeDialog"
+      class="quest-dialog complete-dialog"
+      aria-labelledby="complete-dialog-title"
+      @cancel.prevent="closeCompleteDialog"
+      @close="finishCompleteDialogClose"
+    >
+      <div class="quest-dialog-heading">
+        <div>
+          <p class="eyebrow">CONFIRM COMPLETION</p>
+          <h2 id="complete-dialog-title">Mark quest complete?</h2>
+        </div>
+        <button
+          class="button button-secondary"
+          type="button"
+          aria-label="Close completion dialog"
+          @click="closeCompleteDialog"
+        >
+          ×
+        </button>
+      </div>
+      <p>
+        Mark <strong>{{ completeTargetQuest?.title ?? 'this quest' }}</strong> complete? You can
+        reopen it later.
+      </p>
+      <div class="dialog-actions">
+        <button
+          ref="completeCancelButton"
+          class="button button-secondary"
+          type="button"
+          @click="closeCompleteDialog"
+        >
+          Cancel
+        </button>
+        <button class="button completion-button" type="button" @click="confirmCompleteFromDialog">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor">
+            <path
+              d="m12 2.5 2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3.1-5.8 3.1 1.1-6.5-4.7-4.6 6.5-.9L12 2.5Z"
+            />
+          </svg>
+          <span>Mark complete</span>
+        </button>
+      </div>
+    </dialog>
+
+    <dialog
+      ref="followUpDialog"
+      class="quest-dialog follow-up-dialog"
+      aria-labelledby="follow-up-dialog-title"
+      @cancel.prevent="closeFollowUpDialog"
+      @close="finishFollowUpDialogClose"
+    >
+      <div class="quest-dialog-heading">
+        <div>
+          <p class="eyebrow">FOLLOW-UP QUESTS</p>
+          <h2 id="follow-up-dialog-title">Follow-up quests ready</h2>
+        </div>
+        <button
+          class="button button-secondary"
+          type="button"
+          aria-label="Close follow-up dialog"
+          @click="closeFollowUpDialog"
+        >
+          ×
+        </button>
+      </div>
+      <p>
+        Completing <strong>{{ followUpSourceTitle ?? 'this quest' }}</strong> unlocked these
+        follow-up quests.
+      </p>
+      <ul class="follow-up-list">
+        <li v-for="quest in followUpQuests" :key="quest.id" class="follow-up-item">
+          <div class="follow-up-details">
+            <strong>{{ quest.title }}</strong>
+            <span>{{ displayType(quest.type) }} · {{ displaySize(quest.size) }}</span>
+          </div>
+          <span v-if="quest.status === 'active'" class="follow-up-activated">Activated</span>
+          <button
+            v-else-if="!activationMessage(quest)"
+            class="button button-primary"
+            type="button"
+            @click="activateFollowUp(quest)"
+          >
+            Activate
+          </button>
+          <span v-else class="availability">{{ activationMessage(quest) }}</span>
+        </li>
+      </ul>
+      <div class="dialog-actions">
+        <button
+          ref="followUpCloseButton"
+          class="button button-secondary"
+          type="button"
+          @click="closeFollowUpDialog"
+        >
+          Done
+        </button>
+      </div>
     </dialog>
 
     <dialog

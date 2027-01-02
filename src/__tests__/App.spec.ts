@@ -199,7 +199,9 @@ describe('App feedback links', () => {
       { type: 'application/json' },
     )
     Object.defineProperty(file, 'text', {
-      value: vi.fn().mockResolvedValue(JSON.stringify({ version: 1, quests: [restoredQuest] })),
+      value: vi
+        .fn<() => Promise<string>>()
+        .mockResolvedValue(JSON.stringify({ version: 1, quests: [restoredQuest] })),
     })
     const fileInput = wrapper.get('input[type="file"]').element as HTMLInputElement
     Object.defineProperty(fileInput, 'files', { configurable: true, value: [file] })
@@ -674,9 +676,9 @@ describe('App feedback links', () => {
       .findAll('.summary-card-title')
       .map((title) => title.text())
     expect(sideColumnTitles).toEqual(['Other Side Quest'])
-    expect(
-      wrapper.findAll('.summary-card-title').map((title) => title.text()),
-    ).not.toContain('Planned Quest')
+    expect(wrapper.findAll('.summary-card-title').map((title) => title.text())).not.toContain(
+      'Planned Quest',
+    )
   })
 
   it('scrolls to and highlights the quest description when a summary card is clicked', async () => {
@@ -697,7 +699,7 @@ describe('App feedback links', () => {
         description: 'Child description',
       }),
     ])
-    const scrollIntoView = vi.fn()
+    const scrollIntoView = vi.fn<() => void>()
     Object.defineProperty(Element.prototype, 'scrollIntoView', {
       configurable: true,
       writable: true,
@@ -731,5 +733,334 @@ describe('App feedback links', () => {
     expect(wrapper.get('#quest-card-child').classes()).toContain('is-highlighted')
     expect(mainCard.classes()).not.toContain('is-highlighted')
     wrapper.unmount()
+  })
+  it('creates and displays a quest with medium size', async () => {
+    const wrapper = mount(App)
+    await wrapper.get('.section-heading-actions .button-primary').trigger('click')
+    await wrapper.get('#quest-title').setValue('Medium quest')
+    await wrapper.get('#quest-size').setValue('medium')
+    await wrapper.get('.quest-form').trigger('submit')
+
+    expect(wrapper.get('.quest-card .size-label').text()).toBe('Medium')
+    expect(JSON.parse(window.localStorage.getItem('goal-quest:data') ?? '{}').quests[0].size).toBe(
+      'medium',
+    )
+  })
+
+  it('shows only active quests in the summary without status labels', async () => {
+    saveQuests(window.localStorage, [
+      makeQuest({ id: 'main', title: 'Main Quest', type: 'main', status: 'active' }),
+      makeQuest({
+        id: 'active-child',
+        title: 'Active Child',
+        status: 'active',
+        parentId: 'main',
+      }),
+      makeQuest({
+        id: 'planned-child',
+        title: 'Planned Child',
+        status: 'planned',
+        parentId: 'main',
+      }),
+      makeQuest({
+        id: 'completed-child',
+        title: 'Completed Child',
+        status: 'completed',
+        parentId: 'main',
+      }),
+    ])
+    const wrapper = mount(App)
+
+    const mainCard = wrapper.get('.summary-column-main .summary-card')
+    expect(mainCard.text()).toContain('Active Child')
+    expect(mainCard.text()).not.toContain('Planned Child')
+    expect(mainCard.text()).not.toContain('Completed Child')
+    expect(mainCard.findAll('.summary-status-badge')).toHaveLength(0)
+    expect(wrapper.findAll('.summary-card-title').map((title) => title.text())).toEqual([
+      'Main Quest',
+    ])
+    expect(mainCard.get('.summary-child-title').text()).toBe('Active Child')
+  })
+
+  it('expands clickable subquests from a quest card chip', async () => {
+    saveQuests(window.localStorage, [
+      makeQuest({ id: 'parent', title: 'Parent Quest' }),
+      makeQuest({ id: 'child', title: 'Child Quest', parentId: 'parent' }),
+      makeQuest({
+        id: 'grandchild',
+        title: 'Grandchild Quest',
+        status: 'completed',
+        parentId: 'child',
+      }),
+    ])
+    const scrollIntoView = vi.fn<() => void>()
+    Object.defineProperty(Element.prototype, 'scrollIntoView', {
+      configurable: true,
+      writable: true,
+      value: scrollIntoView,
+    })
+    const wrapper = mount(App, { attachTo: document.body })
+    await wrapper.get('#status-toggle-planned').trigger('click')
+
+    const parentCard = wrapper.get('#quest-card-parent')
+    const toggle = parentCard.get('.subquest-toggle')
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+    expect(toggle.text()).toContain('Subquests: 0/1')
+
+    await toggle.trigger('click')
+    expect(toggle.attributes('aria-expanded')).toBe('true')
+    expect(parentCard.text()).toContain('Child Quest')
+    expect(parentCard.text()).toContain('Grandchild Quest')
+
+    const childLink = parentCard
+      .findAll('.subquest-link')
+      .find((link) => link.text().includes('Child Quest'))
+    if (!childLink) throw new Error('Expected a clickable child quest link.')
+    await childLink.trigger('click')
+    await nextTick()
+    await nextTick()
+
+    const childCard = wrapper.get('#quest-card-child')
+    expect(scrollIntoView).toHaveBeenCalledTimes(1)
+    expect(document.activeElement).toBe(childCard.element)
+    window.dispatchEvent(new Event('scrollend'))
+    await nextTick()
+    expect(childCard.classes()).toContain('is-highlighted')
+    wrapper.unmount()
+  })
+
+  it('completes an active quest from the summary star only after confirmation', async () => {
+    saveQuests(window.localStorage, [
+      makeQuest({ id: 'active', title: 'Active Quest', status: 'active' }),
+    ])
+    const scrollIntoView = vi.fn<() => void>()
+    Object.defineProperty(Element.prototype, 'scrollIntoView', {
+      configurable: true,
+      writable: true,
+      value: scrollIntoView,
+    })
+    const wrapper = mount(App, { attachTo: document.body })
+
+    await wrapper.get('.summary-complete-button').trigger('click')
+    await nextTick()
+    await nextTick()
+
+    const dialog = wrapper.get('.complete-dialog')
+    expect(dialog.attributes('open')).toBeDefined()
+    expect(dialog.text()).toContain('Active Quest')
+    const cancelButton = dialog.findAll('button').find((button) => button.text() === 'Cancel')
+    if (!cancelButton) throw new Error('Expected a cancel button in the completion dialog.')
+    expect(document.activeElement).toBe(cancelButton.element)
+    expect(scrollIntoView).not.toHaveBeenCalled()
+
+    await cancelButton.trigger('click')
+    await nextTick()
+    expect(dialog.attributes('open')).toBeUndefined()
+    expect(
+      JSON.parse(window.localStorage.getItem('goal-quest:data') ?? '{}').quests[0].status,
+    ).toBe('active')
+
+    await wrapper.get('.summary-complete-button').trigger('click')
+    await nextTick()
+    await nextTick()
+    await wrapper.get('.complete-dialog .completion-button').trigger('click')
+    await nextTick()
+    expect(
+      JSON.parse(window.localStorage.getItem('goal-quest:data') ?? '{}').quests[0].status,
+    ).toBe('active')
+
+    await new Promise((resolve) => window.setTimeout(resolve, 380))
+    await nextTick()
+    expect(
+      JSON.parse(window.localStorage.getItem('goal-quest:data') ?? '{}').quests[0].status,
+    ).toBe('completed')
+    expect(wrapper.find('.summary-complete-button').exists()).toBe(false)
+    expect(scrollIntoView).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('auto-activates a single unlocked follow-up when a quest completes', async () => {
+    saveQuests(window.localStorage, [
+      makeQuest({ id: 'first', title: 'First Quest', status: 'active' }),
+      makeQuest({
+        id: 'follow',
+        title: 'Follow Up',
+        status: 'planned',
+        prerequisiteIds: ['first'],
+      }),
+    ])
+    const wrapper = mount(App)
+
+    await wrapper.get('#quest-card-first .completion-button').trigger('click')
+    await new Promise((resolve) => window.setTimeout(resolve, 380))
+    await nextTick()
+
+    const savedQuests = JSON.parse(window.localStorage.getItem('goal-quest:data') ?? '{}').quests
+    expect(savedQuests.find((quest: { id: string }) => quest.id === 'first')?.status).toBe(
+      'completed',
+    )
+    expect(savedQuests.find((quest: { id: string }) => quest.id === 'follow')?.status).toBe(
+      'active',
+    )
+    expect(wrapper.get('.follow-up-notice').text()).toContain('Follow Up')
+    expect(wrapper.find('.follow-up-dialog[open]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('prompts when multiple follow-ups unlock and activates the chosen ones', async () => {
+    saveQuests(window.localStorage, [
+      makeQuest({ id: 'done', title: 'Done', status: 'active' }),
+      makeQuest({
+        id: 'one',
+        title: 'One',
+        status: 'planned',
+        prerequisiteIds: ['done'],
+      }),
+      makeQuest({
+        id: 'two',
+        title: 'Two',
+        status: 'planned',
+        prerequisiteIds: ['done'],
+      }),
+    ])
+    const wrapper = mount(App, { attachTo: document.body })
+
+    await wrapper.get('#quest-card-done .completion-button').trigger('click')
+    await new Promise((resolve) => window.setTimeout(resolve, 380))
+    await nextTick()
+    await nextTick()
+
+    const dialog = wrapper.get('.follow-up-dialog')
+    expect(dialog.attributes('open')).toBeDefined()
+    expect(dialog.findAll('.follow-up-item strong').map((item) => item.text())).toEqual([
+      'One',
+      'Two',
+    ])
+    const doneButton = dialog.findAll('button').find((button) => button.text() === 'Done')
+    if (!doneButton) throw new Error('Expected a done button in the follow-up dialog.')
+    expect(document.activeElement).toBe(doneButton.element)
+
+    const oneItem = dialog
+      .findAll('.follow-up-item')
+      .find((item) => item.get('strong').text() === 'One')
+    if (!oneItem) throw new Error('Expected the first follow-up item.')
+    await oneItem.get('.button-primary').trigger('click')
+    await nextTick()
+
+    let savedQuests = JSON.parse(window.localStorage.getItem('goal-quest:data') ?? '{}').quests
+    expect(savedQuests.find((quest: { id: string }) => quest.id === 'one')?.status).toBe('active')
+    expect(savedQuests.find((quest: { id: string }) => quest.id === 'two')?.status).toBe('planned')
+
+    const updatedOneItem = dialog
+      .findAll('.follow-up-item')
+      .find((item) => item.get('strong').text() === 'One')
+    expect(updatedOneItem?.text()).toContain('Activated')
+    await doneButton.trigger('click')
+    await nextTick()
+    expect(dialog.attributes('open')).toBeUndefined()
+
+    savedQuests = JSON.parse(window.localStorage.getItem('goal-quest:data') ?? '{}').quests
+    expect(savedQuests.find((quest: { id: string }) => quest.id === 'two')?.status).toBe('planned')
+    wrapper.unmount()
+  })
+
+  it('explains when a newly unlocked follow-up is blocked by active limits', async () => {
+    saveQuests(window.localStorage, [
+      makeQuest({ id: 'active-main', title: 'Active Main', type: 'main', status: 'active' }),
+      makeQuest({ id: 'done', title: 'Done', status: 'active' }),
+      makeQuest({
+        id: 'next-main',
+        title: 'Next Main',
+        type: 'main',
+        status: 'planned',
+        prerequisiteIds: ['done'],
+      }),
+    ])
+    const wrapper = mount(App)
+
+    await wrapper.get('#quest-card-done .completion-button').trigger('click')
+    await new Promise((resolve) => window.setTimeout(resolve, 380))
+    await nextTick()
+    await nextTick()
+
+    const dialog = wrapper.get('.follow-up-dialog')
+    expect(dialog.attributes('open')).toBeDefined()
+    expect(dialog.text()).toContain('Next Main')
+    expect(dialog.text()).toContain('Another Main Quest is already active.')
+    expect(dialog.find('.follow-up-item .button-primary').exists()).toBe(false)
+    expect(
+      JSON.parse(window.localStorage.getItem('goal-quest:data') ?? '{}').quests.find(
+        (quest: { id: string }) => quest.id === 'next-main',
+      )?.status,
+    ).toBe('planned')
+    wrapper.unmount()
+  })
+
+  it('activates a follow-up when a quest is dropped into Completed', async () => {
+    saveQuests(window.localStorage, [
+      makeQuest({ id: 'first', title: 'First Quest' }),
+      makeQuest({
+        id: 'follow',
+        title: 'Follow Up',
+        status: 'planned',
+        prerequisiteIds: ['first'],
+      }),
+    ])
+    const wrapper = mount(App)
+    await wrapper.get('#status-toggle-planned').trigger('click')
+    await wrapper.get('[aria-label="Enter edit mode"]').trigger('click')
+
+    const dataTransfer = {
+      effectAllowed: '',
+      setData() {},
+      getData() {
+        return 'first'
+      },
+    }
+    const dragStart = new Event('dragstart', { bubbles: true, cancelable: true })
+    Object.defineProperty(dragStart, 'dataTransfer', { value: dataTransfer })
+    wrapper.get('#quest-card-first .quest-card-title').element.dispatchEvent(dragStart)
+
+    const drop = new Event('drop', { bubbles: true, cancelable: true })
+    Object.defineProperty(drop, 'dataTransfer', { value: dataTransfer })
+    wrapper.get('#status-group-completed').element.dispatchEvent(drop)
+    await nextTick()
+    await nextTick()
+
+    const savedQuests = JSON.parse(window.localStorage.getItem('goal-quest:data') ?? '{}').quests
+    expect(savedQuests.find((quest: { id: string }) => quest.id === 'first')?.status).toBe(
+      'completed',
+    )
+    expect(savedQuests.find((quest: { id: string }) => quest.id === 'follow')?.status).toBe(
+      'active',
+    )
+    wrapper.unmount()
+  })
+  it('activates a Main Quest subquest under the active Main Quest without using the Main slot', async () => {
+    saveQuests(window.localStorage, [
+      makeQuest({ id: 'main', title: 'Main Quest', type: 'main', status: 'active' }),
+      makeQuest({
+        id: 'sub-main',
+        title: 'Sub Main',
+        type: 'main',
+        parentId: 'main',
+      }),
+    ])
+    const wrapper = mount(App)
+    await wrapper.get('#status-toggle-planned').trigger('click')
+
+    const card = wrapper.get('#quest-card-sub-main')
+    const activateButton = card.get('.quest-state-actions .button-primary')
+    expect(activateButton.attributes('disabled')).toBeUndefined()
+    await activateButton.trigger('click')
+    await nextTick()
+
+    expect(
+      JSON.parse(window.localStorage.getItem('goal-quest:data') ?? '{}').quests.find(
+        (quest: { id: string }) => quest.id === 'sub-main',
+      )?.status,
+    ).toBe('active')
+    expect(wrapper.get('.capacity-details').text()).toContain('Main 1/1')
+    expect(wrapper.get('.capacity-active-count').text()).toContain('2')
   })
 })

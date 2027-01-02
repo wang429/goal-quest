@@ -26,7 +26,10 @@ describe('useQuests', () => {
     browserStorage = new MemoryStorage()
     Object.defineProperty(window, 'localStorage', { value: browserStorage, configurable: true })
     vi.stubGlobal('crypto', {
-      randomUUID: vi.fn().mockReturnValueOnce('quest-1').mockReturnValueOnce('item-1'),
+      randomUUID: vi
+        .fn<() => string>()
+        .mockReturnValueOnce('quest-1')
+        .mockReturnValueOnce('item-1'),
     })
   })
 
@@ -135,6 +138,45 @@ describe('useQuests', () => {
       ['active', 'active'],
     ])
     expect(useQuests().quests.value).toEqual(store.quests.value)
+  })
+
+  it('allows a Main Quest subquest to activate under the active Main Quest', () => {
+    const quests = [
+      makeQuest({ id: 'main', title: 'Main', type: 'main', status: 'active' }),
+      makeQuest({ id: 'sub-main', title: 'Sub main', type: 'main', parentId: 'main' }),
+    ]
+    browserStorage.setItem('goal-quest:data', JSON.stringify({ version: 1, quests }))
+    const store = useQuests()
+
+    expect(store.setQuestStatus('sub-main', 'active')).toBe(true)
+    expect(store.quests.value.find((quest) => quest.id === 'sub-main')?.status).toBe('active')
+  })
+
+  it('allows changing an active Main Quest subquest to Main Quest', () => {
+    const quests = [
+      makeQuest({ id: 'main', title: 'Main', type: 'main', status: 'active' }),
+      makeQuest({
+        id: 'child',
+        title: 'Child',
+        type: 'side',
+        status: 'active',
+        parentId: 'main',
+      }),
+    ]
+    browserStorage.setItem('goal-quest:data', JSON.stringify({ version: 1, quests }))
+    const store = useQuests()
+
+    expect(
+      store.updateQuest('child', {
+        title: 'Child',
+        type: 'main',
+        size: 'small',
+        parentId: 'main',
+        prerequisiteIds: [],
+        checklistTitles: [],
+      }),
+    ).toBe(true)
+    expect(store.quests.value.find((quest) => quest.id === 'child')?.type).toBe('main')
   })
 
   it('rejects a drag into active when activation requirements are not met', () => {

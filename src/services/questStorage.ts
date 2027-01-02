@@ -120,7 +120,7 @@ function isQuest(value: unknown): value is Quest {
     typeof value.id === 'string' &&
     typeof value.title === 'string' &&
     (value.type === 'main' || value.type === 'major' || value.type === 'side') &&
-    (value.size === 'large' || value.size === 'small') &&
+    (value.size === 'small' || value.size === 'medium' || value.size === 'large') &&
     (value.parentId === null || typeof value.parentId === 'string') &&
     Array.isArray(value.prerequisiteIds) &&
     value.prerequisiteIds.every((id) => typeof id === 'string') &&
