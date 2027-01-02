@@ -5,6 +5,7 @@ import {
   getDependencyConflicts,
   getQuestProgress,
   getUnlockedFollowUps,
+  QUEST_LIMITS,
   type Quest,
   type QuestProgress,
   type QuestSize,
@@ -132,6 +133,12 @@ const activeQuests = computed(() => quests.value.filter((quest) => quest.status 
 const activeMainCount = computed(
   () =>
     activeQuests.value.filter((quest) => quest.type === 'main' && quest.parentId === null).length,
+)
+const activeMajorCount = computed(
+  () => activeQuests.value.filter((quest) => quest.type === 'major').length,
+)
+const activeSideCount = computed(
+  () => activeQuests.value.filter((quest) => quest.type === 'side').length,
 )
 const completedQuests = computed(() => quests.value.filter((quest) => quest.status === 'completed'))
 const isCompletedStarFlashing = ref(false)
@@ -349,6 +356,12 @@ const summaryColumns = computed(() => {
   return typeOptions.map((type) => ({
     type,
     label: displayType(type),
+    countLabel:
+      type === 'main'
+        ? `${activeMainCount.value}/${QUEST_LIMITS.activeMain}`
+        : type === 'major'
+          ? `${activeMajorCount.value}/${QUEST_LIMITS.activeMajor}`
+          : `${activeSideCount.value}`,
     entries: entriesByType[type],
   }))
 })
@@ -1499,17 +1512,9 @@ function displayStatus(status: Quest['status']): string {
       </div>
       <section class="capacity-panel" aria-label="Active quest capacity">
         <div class="capacity-header">
-          <div class="capacity-summary">
-            <div class="capacity-active-count">
-              <span class="capacity-label">ACTIVE QUESTS</span>
-              <strong>{{ activeQuests.length }}<span> / 15</span></strong>
-            </div>
-            <div class="capacity-details">
-              <span>Main {{ activeMainCount }}/1</span>
-              <span
-                >Major {{ activeQuests.filter((quest) => quest.type === 'major').length }}/3</span
-              >
-            </div>
+          <div class="capacity-active-count">
+            <span class="capacity-label">ACTIVE QUESTS</span>
+            <strong>{{ activeQuests.length }}<span> / 15</span></strong>
           </div>
           <div class="capacity-completed" aria-label="Completed quests">
             <span class="capacity-completed-label">COMPLETED</span>
@@ -1538,7 +1543,10 @@ function displayStatus(status: Quest['status']): string {
             class="summary-column"
             :class="`summary-column-${column.type}`"
           >
-            <span class="summary-column-label">{{ column.label }}s</span>
+            <div class="summary-column-heading">
+              <span class="summary-column-label">{{ column.label }}s</span>
+              <span class="summary-column-count">{{ column.countLabel }}</span>
+            </div>
             <div v-if="column.entries.length" class="summary-column-cards">
               <QuestSummaryNode
                 v-for="entry in column.entries"

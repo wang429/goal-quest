@@ -1363,7 +1363,28 @@ describe('App feedback links', () => {
         (quest: { id: string }) => quest.id === 'sub-main',
       )?.status,
     ).toBe('active')
-    expect(wrapper.get('.capacity-details').text()).toContain('Main 1/1')
+    expect(wrapper.find('.capacity-details').exists()).toBe(false)
+    expect(wrapper.get('.summary-column-main .summary-column-count').text()).toBe('1/1')
+    expect(wrapper.get('.summary-column-major .summary-column-count').text()).toBe('0/3')
+    expect(wrapper.get('.summary-column-side .summary-column-count').text()).toBe('0')
     expect(wrapper.get('.capacity-active-count').text()).toContain('2')
+  })
+
+  it('shows active counters next to each quest summary section', () => {
+    saveQuests(window.localStorage, [
+      makeQuest({ id: 'main', title: 'Main', type: 'main', status: 'active' }),
+      makeQuest({ id: 'major-1', title: 'Major One', type: 'major', status: 'active' }),
+      makeQuest({ id: 'major-2', title: 'Major Two', type: 'major', status: 'active' }),
+      makeQuest({ id: 'major-planned', title: 'Planned Major', type: 'major' }),
+      makeQuest({ id: 'side', title: 'Side', type: 'side', status: 'active' }),
+    ])
+    const wrapper = mount(App)
+
+    expect(wrapper.find('.capacity-details').exists()).toBe(false)
+    expect(wrapper.get('.summary-column-main .summary-column-heading').text()).toBe('Main Quests1/1')
+    expect(wrapper.get('.summary-column-major .summary-column-heading').text()).toBe(
+      'Major Quests2/3',
+    )
+    expect(wrapper.get('.summary-column-side .summary-column-heading').text()).toBe('Side Quests1')
   })
 })

@@ -453,12 +453,6 @@
   gap: 1rem;
 }
 
-.capacity-summary {
-  display: flex;
-  align-items: center;
-  gap: 1.5rem;
-}
-
 .capacity-active-count {
   display: grid;
   gap: 0.1rem;
@@ -479,21 +473,6 @@
 .capacity-panel strong span {
   color: #c3d2c8;
   font-weight: 500;
-}
-
-.capacity-details {
-  display: flex;
-  align-self: flex-end;
-  flex-wrap: wrap;
-  gap: 0.6rem;
-}
-
-.capacity-details span {
-  padding: 0.35rem 0.65rem;
-  border: 1px solid #617469;
-  border-radius: 999px;
-  color: #e2ebe5;
-  font-size: 0.78rem;
 }
 
 .capacity-completed {
@@ -541,12 +520,25 @@
   border-left: 2px solid rgb(223 229 204 / 45%);
 }
 
+.summary-column-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 0.45rem;
+}
+
 .summary-column-label {
   color: #c3d2c8;
   font-size: 0.67rem;
   font-weight: 750;
   letter-spacing: 0.12em;
   text-transform: uppercase;
+}
+
+.summary-column-count {
+  color: #e2ebe5;
+  font-size: 0.76rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 
 .summary-column-cards {
@@ -2156,11 +2148,6 @@
   .capacity-header {
     align-items: start;
     flex-direction: column;
-  }
-
-  .capacity-summary {
-    flex-wrap: wrap;
-    gap: 0.7rem 1rem;
   }
 
   .capacity-completed {
