@@ -232,6 +232,7 @@ describe('App feedback links', () => {
     expect(JSON.parse(window.localStorage.getItem('goal-quest:data') ?? '{}').quests).toEqual([
       restoredQuest,
     ])
+    expect(wrapper.get('.toast').text()).toContain('Restored backup: backup.json')
   })
 
   it('updates eligible manual progress in view mode and retains the edit form control', async () => {
@@ -829,7 +830,7 @@ describe('App feedback links', () => {
     wrapper.unmount()
   })
 
-  it('completes an active quest from the summary star only after confirmation', async () => {
+  it('completes an active quest from the summary star and offers undo in a toast', async () => {
     saveQuests(window.localStorage, [
       makeQuest({ id: 'active', title: 'Active Quest', status: 'active' }),
     ])
@@ -843,39 +844,237 @@ describe('App feedback links', () => {
 
     await wrapper.get('.summary-complete-button').trigger('click')
     await nextTick()
-    await nextTick()
 
-    const dialog = wrapper.get('.complete-dialog')
-    expect(dialog.attributes('open')).toBeDefined()
-    expect(dialog.text()).toContain('Active Quest')
-    const cancelButton = dialog.findAll('button').find((button) => button.text() === 'Cancel')
-    if (!cancelButton) throw new Error('Expected a cancel button in the completion dialog.')
-    expect(document.activeElement).toBe(cancelButton.element)
+    const pendingStar = wrapper.get('.summary-complete-button')
+    expect(pendingStar.classes()).toContain('is-pending')
+    expect(pendingStar.attributes('disabled')).toBeDefined()
+    expect(
+      JSON.parse(window.localStorage.getItem('goal-quest:data') ?? '{}').quests[0].status,
+    ).toBe('active')
+    expect(wrapper.find('.completion-toast').exists()).toBe(false)
     expect(scrollIntoView).not.toHaveBeenCalled()
-
-    await cancelButton.trigger('click')
-    await nextTick()
-    expect(dialog.attributes('open')).toBeUndefined()
-    expect(
-      JSON.parse(window.localStorage.getItem('goal-quest:data') ?? '{}').quests[0].status,
-    ).toBe('active')
-
-    await wrapper.get('.summary-complete-button').trigger('click')
-    await nextTick()
-    await nextTick()
-    await wrapper.get('.complete-dialog .completion-button').trigger('click')
-    await nextTick()
-    expect(
-      JSON.parse(window.localStorage.getItem('goal-quest:data') ?? '{}').quests[0].status,
-    ).toBe('active')
 
     await new Promise((resolve) => window.setTimeout(resolve, 380))
     await nextTick()
+
     expect(
       JSON.parse(window.localStorage.getItem('goal-quest:data') ?? '{}').quests[0].status,
     ).toBe('completed')
     expect(wrapper.find('.summary-complete-button').exists()).toBe(false)
+    const toast = wrapper.get('.toast')
+    expect(toast.attributes('role')).toBe('status')
+    expect(toast.find('.toast-timer').exists()).toBe(true)
+    expect(toast.text()).toContain('Quest completed')
+    expect(toast.text()).toContain('Active Quest')
+
+    await toast.get('.toast-action').trigger('click')
+    await nextTick()
+
+    expect(
+      JSON.parse(window.localStorage.getItem('goal-quest:data') ?? '{}').quests[0].status,
+    ).toBe('active')
+    expect(wrapper.find('.toast').exists()).toBe(false)
+    expect(wrapper.find('.summary-complete-button').exists()).toBe(true)
     expect(scrollIntoView).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('undoes a summary completion and its auto-activated follow-up', async () => {
+    saveQuests(window.localStorage, [
+      makeQuest({ id: 'first', title: 'First Quest', status: 'active' }),
+      makeQuest({
+        id: 'follow',
+        title: 'Follow Up',
+        status: 'planned',
+        prerequisiteIds: ['first'],
+      }),
+    ])
+    const wrapper = mount(App)
+
+    await wrapper.get('.summary-complete-button').trigger('click')
+    await new Promise((resolve) => window.setTimeout(resolve, 380))
+    await nextTick()
+
+    let savedQuests = JSON.parse(window.localStorage.getItem('goal-quest:data') ?? '{}').quests
+    expect(savedQuests.find((quest: { id: string }) => quest.id === 'first')?.status).toBe(
+      'completed',
+    )
+    expect(savedQuests.find((quest: { id: string }) => quest.id === 'follow')?.status).toBe(
+      'active',
+    )
+    expect(
+      wrapper.findAll('.toast').some((toast) => toast.text().includes('Follow Up')),
+    ).toBe(true)
+    const completionToast = wrapper
+      .findAll('.toast')
+      .find((toast) => toast.text().includes('First Quest'))
+    if (!completionToast) throw new Error('Expected a completion toast.')
+
+    await completionToast.get('.toast-action').trigger('click')
+    await nextTick()
+
+    savedQuests = JSON.parse(window.localStorage.getItem('goal-quest:data') ?? '{}').quests
+    expect(savedQuests.find((quest: { id: string }) => quest.id === 'first')?.status).toBe('active')
+    expect(savedQuests.find((quest: { id: string }) => quest.id === 'follow')?.status).toBe(
+      'planned',
+    )
+    expect(wrapper.find('.toast').exists()).toBe(false)
+    expect(wrapper.find('.notification-tray-count').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('dismisses toasts after 10 seconds and keeps them in the notification tray', async () => {
+    vi.useFakeTimers()
+    try {
+      saveQuests(window.localStorage, [
+        makeQuest({ id: 'active', title: 'Active Quest', status: 'active' }),
+      ])
+      const wrapper = mount(App)
+
+      await wrapper.get('.summary-complete-button').trigger('click')
+      await vi.advanceTimersByTimeAsync(360)
+      await nextTick()
+      expect(wrapper.find('.toast').exists()).toBe(true)
+      expect(wrapper.find('.toast .toast-timer').exists()).toBe(true)
+
+      await vi.advanceTimersByTimeAsync(9999)
+      await nextTick()
+      expect(wrapper.find('.toast').exists()).toBe(true)
+
+      await vi.advanceTimersByTimeAsync(1)
+      await nextTick()
+      expect(wrapper.find('.toast').exists()).toBe(false)
+      expect(wrapper.get('.notification-tray-count').text()).toBe('1')
+
+      await wrapper.get('.notification-tray-toggle').trigger('click')
+      expect(wrapper.get('.notification-tray-panel').text()).toContain(
+        'Quest completed: Active Quest',
+      )
+      await wrapper.get('.notification-tray-clear').trigger('click')
+      expect(wrapper.get('.notification-tray-panel').text()).toContain(
+        'No recent notifications.',
+      )
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('shows a toast for each quest status action', async () => {
+    vi.useFakeTimers()
+    try {
+      saveQuests(window.localStorage, [
+        makeQuest({ id: 'status', title: 'Status Quest', status: 'planned' }),
+      ])
+      const wrapper = mount(App)
+      const card = () => wrapper.get('#quest-card-status')
+      const clickAction = async (label: string): Promise<void> => {
+        const button = card()
+          .findAll('button')
+          .find((candidate) => candidate.text().trim() === label)
+        if (!button) throw new Error(`Expected the ${label} button.`)
+        await button.trigger('click')
+        await nextTick()
+      }
+      const newestToastText = (): string => wrapper.get('.toast').text()
+
+      await clickAction('Activate')
+      expect(newestToastText()).toContain('Activated “Status Quest”')
+
+      await clickAction('Pause')
+      expect(newestToastText()).toContain('Paused “Status Quest”')
+
+      await clickAction('Mark complete')
+      await vi.advanceTimersByTimeAsync(380)
+      await nextTick()
+      expect(newestToastText()).toContain('Quest completed: Status Quest')
+      expect(wrapper.get('.toast .toast-action').text()).toBe('Undo')
+
+      await clickAction('Reopen')
+      expect(newestToastText()).toContain('Reopened “Status Quest”')
+
+      await clickAction('Archive')
+      expect(newestToastText()).toContain('Archived “Status Quest”')
+
+      await clickAction('Restore')
+      expect(newestToastText()).toContain('Restored “Status Quest”')
+      expect(wrapper.get('.toast-action').text()).toBe('Undo')
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('offers undo on status notifications in the notification tray', async () => {
+    saveQuests(window.localStorage, [
+      makeQuest({ id: 'tray-undo', title: 'Tray Undo', status: 'planned' }),
+    ])
+    const wrapper = mount(App)
+
+    const activateButton = wrapper
+      .get('#quest-card-tray-undo')
+      .findAll('button')
+      .find((button) => button.text().trim() === 'Activate')
+    if (!activateButton) throw new Error('Expected the Activate button.')
+    await activateButton.trigger('click')
+    await nextTick()
+
+    expect(wrapper.get('.toast .toast-action').text()).toBe('Undo')
+    await wrapper.get('.notification-tray-toggle').trigger('click')
+    const trayItem = wrapper.get('.notification-tray-item')
+    expect(trayItem.text()).toContain('Activated “Tray Undo”')
+    expect(trayItem.get('.notification-tray-action').text()).toBe('Undo')
+
+    await trayItem.get('.notification-tray-action').trigger('click')
+    await nextTick()
+
+    expect(
+      JSON.parse(window.localStorage.getItem('goal-quest:data') ?? '{}').quests[0].status,
+    ).toBe('planned')
+    expect(wrapper.find('.toast').exists()).toBe(false)
+    expect(wrapper.find('.notification-tray-item').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('clears individual notifications without clearing the others', async () => {
+    saveQuests(window.localStorage, [
+      makeQuest({ id: 'clear-one', title: 'Clear Individual', status: 'planned' }),
+    ])
+    const wrapper = mount(App)
+    const clickAction = async (label: string): Promise<void> => {
+      const button = wrapper
+        .get('#quest-card-clear-one')
+        .findAll('button')
+        .find((candidate) => candidate.text().trim() === label)
+      if (!button) throw new Error(`Expected the ${label} button.`)
+      await button.trigger('click')
+      await nextTick()
+    }
+
+    await clickAction('Activate')
+    await clickAction('Pause')
+    expect(wrapper.findAll('.toast')).toHaveLength(2)
+    expect(wrapper.get('.notification-tray-count').text()).toBe('2')
+
+    const pausedToast = wrapper
+      .findAll('.toast')
+      .find((toast) => toast.text().includes('Paused “Clear Individual”'))
+    if (!pausedToast) throw new Error('Expected the paused toast.')
+    await pausedToast.get('.toast-dismiss').trigger('click')
+    await nextTick()
+
+    expect(wrapper.findAll('.toast')).toHaveLength(1)
+    expect(wrapper.get('.toast').text()).toContain('Activated “Clear Individual”')
+    expect(wrapper.get('.notification-tray-count').text()).toBe('1')
+
+    await wrapper.get('.notification-tray-toggle').trigger('click')
+    expect(wrapper.findAll('.notification-tray-item')).toHaveLength(1)
+    await wrapper.get('.notification-tray-item-clear').trigger('click')
+    await nextTick()
+
+    expect(wrapper.find('.notification-tray-item').exists()).toBe(false)
+    expect(wrapper.find('.toast').exists()).toBe(false)
+    expect(wrapper.find('.notification-tray-count').exists()).toBe(false)
     wrapper.unmount()
   })
 
@@ -902,7 +1101,9 @@ describe('App feedback links', () => {
     expect(savedQuests.find((quest: { id: string }) => quest.id === 'follow')?.status).toBe(
       'active',
     )
-    expect(wrapper.get('.follow-up-notice').text()).toContain('Follow Up')
+    expect(
+      wrapper.findAll('.toast').some((toast) => toast.text().includes('Follow Up')),
+    ).toBe(true)
     expect(wrapper.find('.follow-up-dialog[open]').exists()).toBe(false)
     wrapper.unmount()
   })
@@ -950,6 +1151,7 @@ describe('App feedback links', () => {
     let savedQuests = JSON.parse(window.localStorage.getItem('goal-quest:data') ?? '{}').quests
     expect(savedQuests.find((quest: { id: string }) => quest.id === 'one')?.status).toBe('active')
     expect(savedQuests.find((quest: { id: string }) => quest.id === 'two')?.status).toBe('planned')
+    expect(wrapper.get('.toast').text()).toContain('Activated follow-up quest: One')
 
     const updatedOneItem = dialog
       .findAll('.follow-up-item')

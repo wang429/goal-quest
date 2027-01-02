@@ -89,19 +89,40 @@ const deleteStrategy = ref<DeleteStrategy>('promote')
 const deleteTrigger = ref<HTMLButtonElement | null>(null)
 const deleteCancelButton = ref<HTMLButtonElement | null>(null)
 const deleteDialog = ref<HTMLElement | null>(null)
-const completeTargetQuestId = ref<string | null>(null)
-const completeDialogOpen = ref(false)
-const completeDialog = ref<HTMLDialogElement | null>(null)
-const completeCancelButton = ref<HTMLButtonElement | null>(null)
-let completeDialogTrigger: HTMLElement | null = null
 const followUpDialogOpen = ref(false)
 const followUpDialog = ref<HTMLDialogElement | null>(null)
 const followUpCloseButton = ref<HTMLButtonElement | null>(null)
 const followUpQuestIds = ref<string[]>([])
 const followUpSourceTitle = ref<string | null>(null)
-const followUpNotice = ref<string | null>(null)
-let followUpNoticeTimer: number | undefined
 let followUpDialogTrigger: HTMLElement | null = null
+const NOTIFICATION_DURATION_MS = 10000
+const MAX_NOTIFICATION_HISTORY = 20
+interface ToastAction {
+  label: string
+  handler: () => void
+}
+interface ActionableNotification {
+  id: number
+  action?: ToastAction
+}
+interface AppToast extends ActionableNotification {
+  message: string
+}
+interface NotificationRecord extends ActionableNotification {
+  message: string
+  createdAt: number
+}
+interface CompletionUndoState {
+  questId: string
+  previousStatus: QuestStatus
+  activatedFollowUpId: string | null
+  activatedFollowUpToastId: number | null
+}
+let nextNotificationId = 1
+const activeToasts = ref<AppToast[]>([])
+const notificationHistory = ref<NotificationRecord[]>([])
+const notificationTrayOpen = ref(false)
+const toastTimers = new Map<number, number>()
 const expandedSubquestIds = ref<Set<string>>(new Set())
 const activeQuests = computed(() => quests.value.filter((quest) => quest.status === 'active'))
 const activeMainCount = computed(
@@ -134,9 +155,6 @@ const deleteTargetQuest = computed(() =>
 const notesQuest = computed(() => quests.value.find((quest) => quest.id === notesQuestId.value))
 const deleteSubquestCount = computed(() =>
   deleteTargetQuestId.value ? descendantCount(deleteTargetQuestId.value) : 0,
-)
-const completeTargetQuest = computed(() =>
-  quests.value.find((quest) => quest.id === completeTargetQuestId.value),
 )
 const followUpQuests = computed(() =>
   followUpQuestIds.value
@@ -192,14 +210,6 @@ watch(restoreDialogOpen, async (isOpen) => {
   restoreCancelButton.value?.focus()
 })
 
-watch(completeDialogOpen, async (isOpen) => {
-  if (!isOpen) return
-  await nextTick()
-  if (!completeDialog.value) return
-  if (!completeDialog.value.open) completeDialog.value.showModal()
-  completeCancelButton.value?.focus()
-})
-
 watch(followUpDialogOpen, async (isOpen) => {
   if (!isOpen) return
   await nextTick()
@@ -218,18 +228,19 @@ watch(
 onMounted(() => {
   window.addEventListener('scroll', closeTypeFilterMenu, true)
   window.addEventListener('resize', closeTypeFilterMenu)
-  window.addEventListener('keydown', closeTypeFilterMenuOnEscape, true)
-  window.addEventListener('pointerdown', closeTypeFilterMenuOnOutsideClick, true)
+  window.addEventListener('keydown', closePopoversOnEscape, true)
+  window.addEventListener('pointerdown', closePopoversOnOutsideClick, true)
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('scroll', closeTypeFilterMenu, true)
   window.removeEventListener('resize', closeTypeFilterMenu)
-  window.removeEventListener('keydown', closeTypeFilterMenuOnEscape, true)
-  window.removeEventListener('pointerdown', closeTypeFilterMenuOnOutsideClick, true)
+  window.removeEventListener('keydown', closePopoversOnEscape, true)
+  window.removeEventListener('pointerdown', closePopoversOnOutsideClick, true)
   for (const timer of pendingCompletionTimers.values()) window.clearTimeout(timer)
   pendingCompletionTimers.clear()
-  if (followUpNoticeTimer !== undefined) window.clearTimeout(followUpNoticeTimer)
+  for (const timer of toastTimers.values()) window.clearTimeout(timer)
+  toastTimers.clear()
   cancelPendingHighlight?.()
 })
 
@@ -379,16 +390,31 @@ function closeTypeFilterMenu(): void {
   isTypeFilterMenuOpen.value = false
 }
 
-function closeTypeFilterMenuOnEscape(event: KeyboardEvent): void {
-  if (event.key === 'Escape') closeTypeFilterMenu()
+function closeNotificationTray(): void {
+  notificationTrayOpen.value = false
 }
 
-function closeTypeFilterMenuOnOutsideClick(event: PointerEvent): void {
+function toggleNotificationTray(): void {
+  notificationTrayOpen.value = !notificationTrayOpen.value
+}
+
+function closePopoversOnEscape(event: KeyboardEvent): void {
+  if (event.key !== 'Escape') return
+  closeTypeFilterMenu()
+  closeNotificationTray()
+}
+
+function closePopoversOnOutsideClick(event: PointerEvent): void {
   const target = event.target
   if (!(target instanceof Node)) return
+  const targetElement = target instanceof Element ? target : target.parentElement
   const isInsideMenu = typeFilterMenu.value?.contains(target) ?? false
-  const isOnTrigger = target instanceof Element && !!target.closest('.quest-filter-trigger')
+  const isOnTrigger = !!targetElement?.closest('.quest-filter-trigger')
   if (!isInsideMenu && !isOnTrigger) closeTypeFilterMenu()
+
+  const isInsideTray = !!targetElement?.closest('.notification-tray-panel')
+  const isOnTrayTrigger = !!targetElement?.closest('.notification-tray-toggle')
+  if (!isInsideTray && !isOnTrayTrigger) closeNotificationTray()
 }
 
 function setStatusGroupExpanded(status: QuestStatus, isExpanded: boolean): void {
@@ -434,11 +460,13 @@ function submitQuest(): void {
 
   if (!saved) return
 
+  const savedTitle = form.title.trim()
   if (isCreating) {
     expandStatusGroup('planned')
     if (!typeFilters.value.includes(createdType)) typeFilters.value.push(createdType)
   }
   closeQuestDialog()
+  showToast(isCreating ? `Created quest “${savedTitle}”` : `Updated quest “${savedTitle}”`)
 }
 
 function siblingQuests(quest: Quest): Quest[] {
@@ -632,16 +660,27 @@ function completeQuest(questId: string): void {
 
     const currentQuest = quests.value.find((candidate) => candidate.id === questId)
     if (currentQuest?.status === startingStatus && setQuestStatus(questId, 'completed')) {
-      handleQuestCompleted(questId)
+      finishQuestCompletion(currentQuest, startingStatus, false)
     }
   }, COMPLETION_BUTTON_DELAY_MS)
   pendingCompletionTimers.set(questId, timer)
 }
 
-function handleQuestCompleted(questId: string): void {
+function completeQuestFromSummary(quest: Quest): void {
+  completeQuest(quest.id)
+}
+
+interface FollowUpResult {
+  activatedQuestId: string | null
+  activatedToastId: number | null
+}
+
+function handleQuestCompleted(questId: string): FollowUpResult {
   const completedQuest = quests.value.find((quest) => quest.id === questId)
   const candidates = getUnlockedFollowUps(questId, quests.value)
-  if (candidates.length === 0) return
+  if (candidates.length === 0) {
+    return { activatedQuestId: null, activatedToastId: null }
+  }
 
   if (candidates.length === 1) {
     const candidate = candidates[0]!
@@ -649,8 +688,8 @@ function handleQuestCompleted(questId: string): void {
       getActivationAvailability(candidate.id, quests.value).canActivate &&
       setQuestStatus(candidate.id, 'active')
     ) {
-      showFollowUpNotice(candidate.title)
-      return
+      const toastId = showFollowUpActivationToast(candidate)
+      return { activatedQuestId: candidate.id, activatedToastId: toastId }
     }
   }
 
@@ -658,15 +697,109 @@ function handleQuestCompleted(questId: string): void {
     candidates.map((candidate) => candidate.id),
     completedQuest?.title ?? 'this quest',
   )
+  return { activatedQuestId: null, activatedToastId: null }
 }
 
-function showFollowUpNotice(title: string): void {
-  followUpNotice.value = `Activated follow-up quest: ${title}`
-  if (followUpNoticeTimer !== undefined) window.clearTimeout(followUpNoticeTimer)
-  followUpNoticeTimer = window.setTimeout(() => {
-    followUpNotice.value = null
-    followUpNoticeTimer = undefined
-  }, 5000)
+function showFollowUpActivationToast(quest: Quest): number {
+  return showToast(`Activated follow-up quest: ${quest.title}`, {
+    label: 'Undo',
+    handler: undoStatusAction(quest.id, 'planned', 'active'),
+  })
+}
+
+function finishQuestCompletion(
+  quest: Quest,
+  previousStatus: QuestStatus,
+  animateDraggedCompletion: boolean,
+): void {
+  if (animateDraggedCompletion) playCompletionAnimation(quest.id)
+  const followUpResult = handleQuestCompleted(quest.id)
+  showCompletionToast({
+    questId: quest.id,
+    previousStatus,
+    activatedFollowUpId: followUpResult.activatedQuestId,
+    activatedFollowUpToastId: followUpResult.activatedToastId,
+  })
+}
+
+function showCompletionToast(state: CompletionUndoState): void {
+  const quest = quests.value.find((candidate) => candidate.id === state.questId)
+  if (!quest) return
+  showToast(`Quest completed: ${quest.title}`, {
+    label: 'Undo',
+    handler: () => undoCompletion(state),
+  })
+}
+
+function undoCompletion(state: CompletionUndoState): void {
+  const completedQuest = quests.value.find((quest) => quest.id === state.questId)
+  if (!completedQuest || completedQuest.status !== 'completed') return
+
+  const now = new Date().toISOString()
+  const nextQuests = quests.value.map((quest) => {
+    if (quest.id === state.questId) {
+      return { ...quest, status: state.previousStatus, updatedAt: now }
+    }
+    if (
+      state.activatedFollowUpId &&
+      quest.id === state.activatedFollowUpId &&
+      quest.status === 'active'
+    ) {
+      return { ...quest, status: 'planned' as const, updatedAt: now }
+    }
+    return quest
+  })
+
+  if (replaceQuests(nextQuests) && state.activatedFollowUpToastId !== null) {
+    removeNotification(state.activatedFollowUpToastId)
+  }
+}
+
+function updateQuestStatus(questId: string, status: QuestStatus): void {
+  const quest = quests.value.find((candidate) => candidate.id === questId)
+  if (!quest || quest.status === status) return
+  const previousStatus = quest.status
+  if (!setQuestStatus(questId, status)) return
+  showStatusChangeToast(quest, previousStatus, status)
+}
+
+function showStatusChangeToast(
+  quest: Quest,
+  previousStatus: QuestStatus,
+  nextStatus: QuestStatus,
+): number {
+  return showToast(statusChangeMessage(quest, previousStatus, nextStatus), {
+    label: 'Undo',
+    handler: undoStatusAction(quest.id, previousStatus, nextStatus),
+  })
+}
+
+function undoStatusAction(
+  questId: string,
+  previousStatus: QuestStatus,
+  resultingStatus: QuestStatus,
+): () => void {
+  return () => {
+    const quest = quests.value.find((candidate) => candidate.id === questId)
+    if (!quest || quest.status !== resultingStatus) return
+    const now = new Date().toISOString()
+    replaceQuests(
+      quests.value.map((candidate) =>
+        candidate.id === questId
+          ? { ...candidate, status: previousStatus, updatedAt: now }
+          : candidate,
+      ),
+    )
+  }
+}
+
+function statusChangeMessage(quest: Quest, from: QuestStatus, to: QuestStatus): string {
+  if (to === 'archived') return `Archived “${quest.title}”`
+  if (from === 'active' && to === 'planned') return `Paused “${quest.title}”`
+  if (from === 'planned' && to === 'active') return `Activated “${quest.title}”`
+  if (from === 'completed' && to === 'planned') return `Reopened “${quest.title}”`
+  if (from === 'archived' && to === 'planned') return `Restored “${quest.title}”`
+  return `Moved “${quest.title}” to ${displayStatus(to)}`
 }
 
 function openFollowUpDialog(questIds: string[], sourceTitle: string): void {
@@ -700,42 +833,61 @@ function finishFollowUpDialogClose(): void {
 }
 
 function activateFollowUp(quest: Quest): void {
-  setQuestStatus(quest.id, 'active')
+  if (!setQuestStatus(quest.id, 'active')) return
+  showFollowUpActivationToast(quest)
 }
 
-function openCompleteDialog(quest: Quest): void {
-  completeDialogTrigger =
-    document.activeElement instanceof HTMLElement ? document.activeElement : null
-  completeTargetQuestId.value = quest.id
-  completeDialogOpen.value = true
+function showToast(message: string, action?: ToastAction): number {
+  const id = nextNotificationId
+  nextNotificationId += 1
+  const toast: AppToast = action ? { id, message, action } : { id, message }
+  const record: NotificationRecord = action
+    ? { id, message, createdAt: Date.now(), action }
+    : { id, message, createdAt: Date.now() }
+  activeToasts.value = [toast, ...activeToasts.value]
+  notificationHistory.value = [record, ...notificationHistory.value].slice(
+    0,
+    MAX_NOTIFICATION_HISTORY,
+  )
+
+  const timer = window.setTimeout(() => {
+    toastTimers.delete(id)
+    activeToasts.value = activeToasts.value.filter((item) => item.id !== id)
+  }, NOTIFICATION_DURATION_MS)
+  toastTimers.set(id, timer)
+  return id
 }
 
-function closeCompleteDialog(): void {
-  if (!completeDialogOpen.value) return
-  if (completeDialog.value?.open) completeDialog.value.close()
-  finishCompleteDialogClose()
+function clearToastTimer(id: number): void {
+  const timer = toastTimers.get(id)
+  if (timer !== undefined) {
+    window.clearTimeout(timer)
+    toastTimers.delete(id)
+  }
 }
 
-function finishCompleteDialogClose(): void {
-  const trigger = completeDialogTrigger
-  const shouldRestoreFocus =
-    completeDialogOpen.value || completeTargetQuestId.value !== null || trigger !== null
-  if (!shouldRestoreFocus) return
+function removeNotification(id: number): void {
+  clearToastTimer(id)
+  activeToasts.value = activeToasts.value.filter((toast) => toast.id !== id)
+  notificationHistory.value = notificationHistory.value.filter((entry) => entry.id !== id)
+}
 
-  completeDialogOpen.value = false
-  completeTargetQuestId.value = null
-  completeDialogTrigger = null
-  void nextTick(() => {
-    if (trigger?.isConnected) trigger.focus()
-    else document.getElementById('quests-heading')?.focus()
+function runNotificationAction(notification: ActionableNotification): void {
+  const action = notification.action
+  if (!action) return
+  removeNotification(notification.id)
+  action.handler()
+}
+
+function clearNotificationHistory(): void {
+  notificationHistory.value = []
+}
+
+function notificationTimeLabel(timestamp: number): string {
+  return new Date(timestamp).toLocaleTimeString([], {
+    hour: '2-digit',
+    minute: '2-digit',
   })
-}
-
-function confirmCompleteFromDialog(): void {
-  const questId = completeTargetQuestId.value
-  if (!questId) return
-  closeCompleteDialog()
-  completeQuest(questId)
 }
 
 function revealMovedQuest(quest: Quest, status: QuestStatus): void {
@@ -770,6 +922,19 @@ function goToQuest(quest: Quest): void {
   })
 }
 
+function finishMovedQuestStatus(
+  quest: Quest,
+  previousStatus: QuestStatus,
+  nextStatus: QuestStatus,
+): void {
+  revealMovedQuest(quest, nextStatus)
+  if (nextStatus === 'completed') {
+    finishQuestCompletion(quest, previousStatus, true)
+  } else {
+    showStatusChangeToast(quest, previousStatus, nextStatus)
+  }
+}
+
 function dropQuestOnCard(target: Quest, event: DragEvent): void {
   event.stopPropagation()
   const source = draggedQuest(event)
@@ -782,6 +947,7 @@ function dropQuestOnCard(target: Quest, event: DragEvent): void {
     bounds && event.clientY > bounds.top + bounds.height / 2 ? 'after' : 'before'
   if (source.status === target.status && source.parentId !== target.parentId) return
 
+  const previousStatus = source.status
   const moved = moveQuest(
     source.id,
     target.status,
@@ -789,11 +955,7 @@ function dropQuestOnCard(target: Quest, event: DragEvent): void {
     position,
   )
   if (moved && source.status !== target.status) {
-    revealMovedQuest(source, target.status)
-    if (target.status === 'completed') {
-      playCompletionAnimation(source.id)
-      handleQuestCompleted(source.id)
-    }
+    finishMovedQuestStatus(source, previousStatus, target.status)
   }
 }
 
@@ -802,13 +964,10 @@ function dropQuestInStatus(status: QuestStatus, event: DragEvent): void {
   clearDragState()
   if (!source || sortOrder.value !== 'manual') return
 
+  const previousStatus = source.status
   const moved = moveQuest(source.id, status)
   if (moved && source.status !== status) {
-    revealMovedQuest(source, status)
-    if (status === 'completed') {
-      playCompletionAnimation(source.id)
-      handleQuestCompleted(source.id)
-    }
+    finishMovedQuestStatus(source, previousStatus, status)
   }
 }
 
@@ -909,7 +1068,11 @@ function closeNotesDialog(): void {
 
 function submitNotes(): void {
   if (!notesQuestId.value) return
-  if (updateQuestNotes(notesQuestId.value, notesText.value)) closeNotesDialog()
+  const title = notesQuest.value?.title
+  if (updateQuestNotes(notesQuestId.value, notesText.value)) {
+    closeNotesDialog()
+    if (title) showToast(`Saved notes for “${title}”`)
+  }
 }
 
 function openBackupPicker(event: MouseEvent): void {
@@ -930,6 +1093,7 @@ function exportBackup(): void {
     link.download = `goal-quest-backup-${new Date().toISOString().slice(0, 10)}.json`
     link.click()
     error.value = null
+    showToast('Backup exported')
   } catch {
     error.value = 'Could not create or download the quest backup.'
   } finally {
@@ -973,7 +1137,9 @@ function finishRestoreDialogClose(): void {
 function confirmRestore(): void {
   const backup = pendingRestore.value
   if (!backup || !replaceQuests(backup.quests)) return
+  const filename = backup.filename
   closeRestoreDialog()
+  showToast(`Restored backup: ${filename}`)
 }
 
 function parentOptions(): Quest[] {
@@ -1039,9 +1205,13 @@ function closeDeleteDialog(): void {
 
 function confirmDelete(): void {
   const questId = deleteTargetQuestId.value
-  if (!questId || !deleteQuest(questId, deleteStrategy.value)) return
+  if (!questId) return
+  const quest = quests.value.find((candidate) => candidate.id === questId)
+  if (!quest || !deleteQuest(questId, deleteStrategy.value)) return
+  const title = quest.title
   if (editingQuestId.value === questId) closeQuestDialog()
   closeDeleteDialog()
+  showToast(`Deleted “${title}”`)
 }
 
 function handleDeleteDialogKeydown(event: KeyboardEvent): void {
@@ -1189,8 +1359,102 @@ function displayStatus(status: Quest['status']): string {
         <span class="brand-mark" aria-hidden="true">Q</span>
         <span>Quest Log</span>
       </a>
-      <p class="privacy-note">Your quests stay in this browser.</p>
+      <div class="app-header-actions">
+        <p class="privacy-note">Your quests stay in this browser.</p>
+        <button
+          class="notification-tray-toggle"
+          type="button"
+          aria-label="Notifications"
+          aria-controls="notification-tray"
+          :aria-expanded="notificationTrayOpen"
+          @click="toggleNotificationTray"
+        >
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9" />
+            <path d="M10 21a2 2 0 0 0 4 0" />
+          </svg>
+          <span class="notification-tray-label">Notifications</span>
+          <span v-if="notificationHistory.length" class="notification-tray-count">{{
+            notificationHistory.length
+          }}</span>
+        </button>
+      </div>
     </header>
+
+    <aside
+      v-if="notificationTrayOpen"
+      id="notification-tray"
+      class="notification-tray-panel"
+      aria-label="Notification tray"
+    >
+      <div class="notification-tray-heading">
+        <h2>Notifications</h2>
+        <div class="notification-tray-heading-actions">
+          <button
+            v-if="notificationHistory.length"
+            class="button button-quiet notification-tray-clear"
+            type="button"
+            @click="clearNotificationHistory"
+          >
+            Clear
+          </button>
+          <button
+            class="button button-quiet notification-tray-close"
+            type="button"
+            aria-label="Close notifications"
+            @click="closeNotificationTray"
+          >
+            ×
+          </button>
+        </div>
+      </div>
+      <p v-if="notificationHistory.length === 0" class="notification-tray-empty">
+        No recent notifications.
+      </p>
+      <ul v-else class="notification-tray-list">
+        <li
+          v-for="notification in notificationHistory"
+          :key="notification.id"
+          class="notification-tray-item"
+        >
+          <div class="notification-tray-item-heading">
+            <span class="notification-tray-message">{{ notification.message }}</span>
+            <div class="notification-tray-item-actions">
+              <button
+                v-if="notification.action"
+                class="notification-tray-action"
+                type="button"
+                @click="runNotificationAction(notification)"
+              >
+                {{ notification.action.label }}
+              </button>
+              <button
+                class="notification-tray-item-clear"
+                type="button"
+                :aria-label="`Clear notification: ${notification.message}`"
+                @click="removeNotification(notification.id)"
+              >
+                ×
+              </button>
+            </div>
+          </div>
+          <time
+            class="notification-tray-time"
+            :datetime="new Date(notification.createdAt).toISOString()"
+          >
+            {{ notificationTimeLabel(notification.createdAt) }}
+          </time>
+        </li>
+      </ul>
+    </aside>
 
     <main :inert="deleteTargetQuestId !== null">
       <section class="welcome">
@@ -1206,8 +1470,6 @@ function displayStatus(status: Quest['status']): string {
         <span>{{ error }}</span>
         <span v-if="!isReady">Editing is disabled so saved data won't be overwritten.</span>
       </div>
-      <p v-if="followUpNotice" class="follow-up-notice" role="status">{{ followUpNotice }}</p>
-
       <section class="capacity-panel" aria-label="Active quest capacity">
         <div class="capacity-header">
           <div class="capacity-summary">
@@ -1258,7 +1520,7 @@ function displayStatus(status: Quest['status']): string {
                 :pending-ids="pendingCompletionIds"
                 :complete-disabled="!isReady"
                 @select="goToQuest"
-                @complete="openCompleteDialog"
+                @complete="completeQuestFromSummary"
               />
             </div>
             <p v-else class="summary-empty">No active {{ column.label.toLowerCase() }}s.</p>
@@ -1641,7 +1903,7 @@ function displayStatus(status: Quest['status']): string {
                           class="button button-primary"
                           type="button"
                           :disabled="!isReady || !!activationMessage(quest)"
-                          @click="setQuestStatus(quest.id, 'active')"
+                          @click="updateQuestStatus(quest.id, 'active')"
                         >
                           Activate
                         </button>
@@ -1654,7 +1916,7 @@ function displayStatus(status: Quest['status']): string {
                         class="button button-secondary"
                         type="button"
                         :disabled="!isReady"
-                        @click="setQuestStatus(quest.id, 'planned')"
+                        @click="updateQuestStatus(quest.id, 'planned')"
                       >
                         Pause
                       </button>
@@ -1680,7 +1942,7 @@ function displayStatus(status: Quest['status']): string {
                         class="button button-secondary"
                         type="button"
                         :disabled="!isReady"
-                        @click="setQuestStatus(quest.id, 'planned')"
+                        @click="updateQuestStatus(quest.id, 'planned')"
                       >
                         Reopen
                       </button>
@@ -1713,7 +1975,7 @@ function displayStatus(status: Quest['status']): string {
                         class="button button-quiet"
                         type="button"
                         :disabled="!isReady"
-                        @click="setQuestStatus(quest.id, 'archived')"
+                        @click="updateQuestStatus(quest.id, 'archived')"
                       >
                         Archive
                       </button>
@@ -1722,7 +1984,7 @@ function displayStatus(status: Quest['status']): string {
                         class="button button-secondary"
                         type="button"
                         :disabled="!isReady"
-                        @click="setQuestStatus(quest.id, 'planned')"
+                        @click="updateQuestStatus(quest.id, 'planned')"
                       >
                         Restore
                       </button>
@@ -1745,6 +2007,40 @@ function displayStatus(status: Quest['status']): string {
         </section>
       </div>
     </main>
+
+    <section v-if="activeToasts.length" class="toast-stack" aria-label="Active notifications">
+      <div
+        v-for="toast in activeToasts"
+        :key="toast.id"
+        class="toast"
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+      >
+        <div class="toast-content">
+          <span class="toast-message">{{ toast.message }}</span>
+          <div class="toast-actions">
+            <button
+              v-if="toast.action"
+              class="toast-action"
+              type="button"
+              @click="runNotificationAction(toast)"
+            >
+              {{ toast.action.label }}
+            </button>
+            <button
+              class="toast-dismiss"
+              type="button"
+              :aria-label="`Clear notification: ${toast.message}`"
+              @click="removeNotification(toast.id)"
+            >
+              ×
+            </button>
+          </div>
+        </div>
+        <span class="toast-timer" aria-hidden="true"></span>
+      </div>
+    </section>
 
     <dialog
       ref="questDialog"
@@ -1945,51 +2241,6 @@ function displayStatus(status: Quest['status']): string {
           </button>
         </div>
       </form>
-    </dialog>
-
-    <dialog
-      ref="completeDialog"
-      class="quest-dialog complete-dialog"
-      aria-labelledby="complete-dialog-title"
-      @cancel.prevent="closeCompleteDialog"
-      @close="finishCompleteDialogClose"
-    >
-      <div class="quest-dialog-heading">
-        <div>
-          <p class="eyebrow">CONFIRM COMPLETION</p>
-          <h2 id="complete-dialog-title">Mark quest complete?</h2>
-        </div>
-        <button
-          class="button button-secondary"
-          type="button"
-          aria-label="Close completion dialog"
-          @click="closeCompleteDialog"
-        >
-          ×
-        </button>
-      </div>
-      <p>
-        Mark <strong>{{ completeTargetQuest?.title ?? 'this quest' }}</strong> complete? You can
-        reopen it later.
-      </p>
-      <div class="dialog-actions">
-        <button
-          ref="completeCancelButton"
-          class="button button-secondary"
-          type="button"
-          @click="closeCompleteDialog"
-        >
-          Cancel
-        </button>
-        <button class="button completion-button" type="button" @click="confirmCompleteFromDialog">
-          <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor">
-            <path
-              d="m12 2.5 2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3.1-5.8 3.1 1.1-6.5-4.7-4.6 6.5-.9L12 2.5Z"
-            />
-          </svg>
-          <span>Mark complete</span>
-        </button>
-      </div>
     </dialog>
 
     <dialog

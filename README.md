@@ -8,7 +8,7 @@ Goal Quest is a personal, local-first goals tracker. Organize goals as Main, Maj
 - Show a short description preview on each card; edit notes either in the create/edit dialog or in the focused Notes dialog on each card.
 - Use Edit mode to change quest details, reorder, and delete quests. Create quests and update status, progress, checklists, and notes outside Edit mode. Completed quests lock their progress and checklist until reopened.
 - Show active quest capacity alongside the completed quest count, with clickable summary cards and subquest lists.
-- Complete an active quest from its summary card with the confirmation star button.
+- Complete an active quest from its summary card with the star button and undo it from the toast; quest actions show 10-second toasts with a countdown bar, and recent notifications remain available in the notification tray.
 - Expand a quest's `Subquests` chip on its card to jump directly to its subquests.
 - Automatically activate a single follow-up quest when its prerequisites complete, or choose from multiple unlocked follow-ups in a prompt.
 - Activate up to 15 quests at once, with a limit of 1 active Main Quest and 3 active Major Quests.
